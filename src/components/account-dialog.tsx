@@ -259,7 +259,7 @@ export function AccountDialog({ account, onClose, onSaved }: Props) {
 
         {error ? <div className="auth-error">{error}</div> : null}
 
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+        <div className="form-foot">
           <button type="button" className="btn" onClick={onClose}>
             取消
           </button>
