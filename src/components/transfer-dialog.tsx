@@ -12,6 +12,8 @@ import {
   type CsvFormat,
   type ImportDraft
 } from "@/lib/transfer";
+import { parse1pux } from "@/lib/transfer-1pux";
+import { isZipBytes } from "@/lib/zip";
 
 import { BrandLogo } from "./brand-logo";
 import { Icon } from "./icons";
@@ -57,6 +59,7 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
   const [fallbackCategory, setFallbackCategory] = useState<CategoryId>("other");
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [importError, setImportError] = useState<string | null>(null);
+  const [p1uxSkipped, setP1uxSkipped] = useState<{ archived: number; attachments: number } | null>(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState("");
@@ -94,6 +97,7 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
     setDrafts([]);
     setBackupText("");
     setBackupPassphrase("");
+    setP1uxSkipped(null);
     setImportError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
@@ -106,6 +110,7 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
     setDrafts([]);
     setBackupText("");
     setBackupPassphrase("");
+    setP1uxSkipped(null);
     setFileName(file.name);
 
     try {
@@ -113,7 +118,28 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
         setImportError("文件超过 24MB，请拆分后再导入");
         return;
       }
-      const text = await file.text();
+      const buffer = new Uint8Array(await file.arrayBuffer());
+
+      // 1Password 1PUX：先按扩展名 / ZIP 魔数识别，二进制文件不能先当文本读
+      if (file.name.toLowerCase().endsWith(".1pux") || isZipBytes(buffer)) {
+        try {
+          const parsed = await parse1pux(buffer);
+          if (parsed.drafts.length === 0) {
+            setImportError("1PUX 里没有可导入的有效条目（可能都是归档条目或空条目）");
+            return;
+          }
+          setFormat("1pux");
+          setDrafts(parsed.drafts);
+          setP1uxSkipped({ archived: parsed.skipped.archived, attachments: parsed.skipped.attachments });
+          setMode("csv");
+          return;
+        } catch (error) {
+          setImportError(error instanceof Error ? `1PUX 解析失败：${error.message}` : "1PUX 解析失败");
+          return;
+        }
+      }
+
+      const text = new TextDecoder("utf-8").decode(buffer);
       const trimmed = text.trim();
       if (!trimmed) {
         setImportError("文件是空的");
@@ -404,7 +430,7 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,.knbackup,.json,.txt,text/csv,application/json"
+                accept=".1pux,.csv,.knbackup,.json,.txt,text/csv,application/json"
                 style={{ display: "none" }}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
@@ -416,7 +442,7 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
               </span>
               <div className="dropzone-title">{fileName ? `已选择：${fileName}` : "把文件拖到这里，或点击选择"}</div>
               <div className="dropzone-sub">
-                支持 Chrome / Edge、Bitwarden、LastPass 导出的 CSV，Keynest 自己导出的 CSV，以及 .knbackup 加密备份
+                支持 1Password 1PUX、Chrome / Edge、Bitwarden、LastPass 导出的 CSV，Keynest 自己导出的 CSV，以及 .knbackup 加密备份
               </div>
             </div>
 
@@ -426,6 +452,12 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
                   <span className="meta-pill">{CSV_FORMAT_LABEL[format ?? "generic"]}</span>
                   <span className="meta-pill">{drafts.length} 条账号</span>
                   <span className="meta-pill">{draftsWithPassword} 条带密钥 / 密码</span>
+                  {p1uxSkipped && p1uxSkipped.archived > 0 ? (
+                    <span className="meta-pill meta-pill-quiet">已跳过归档 {p1uxSkipped.archived} 条</span>
+                  ) : null}
+                  {p1uxSkipped && p1uxSkipped.attachments > 0 ? (
+                    <span className="meta-pill meta-pill-quiet">{p1uxSkipped.attachments} 个附件未导入</span>
+                  ) : null}
                 </div>
 
                 <div className="preview-table" role="table" aria-label="导入预览">
@@ -689,6 +721,35 @@ export function TransferDialog({ onClose, onImported, notify }: Props) {
                   <Icon name="download" size={14} />
                   {exportingCsv ? "导出中…" : "导出明文 CSV"}
                 </button>
+              </div>
+            </section>
+
+            <section className="export-block export-block-auto">
+              <div className="export-head">
+                <span className="export-ico">
+                  <Icon name="clock" size={15} />
+                </span>
+                <div className="export-copy">
+                  <div className="export-title">
+                    定时自动备份
+                    <span className="export-badge export-badge-quiet">计划任务</span>
+                  </div>
+                  <p className="export-desc">
+                    把同一套加密备份交给计划任务：脚本读取当前空间的数据，用环境变量里的口令经 scrypt + AES-256-GCM
+                    加密后写进 <span className="mono">backups/</span>，并按保留份数清理旧文件；每次执行都会记一条{" "}
+                    <span className="mono">backup.auto</span> 审计。
+                  </p>
+                </div>
+              </div>
+              <div className="auto-backup-cmd">
+                <code>BACKUP_PASSPHRASE=&quot;你的备份口令&quot; npm run backup:auto -- --keep 14</code>
+              </div>
+              <div className="auto-backup-notes">
+                <span>
+                  可选参数：<span className="mono">--dir backups</span> · <span className="mono">--project 空间名</span> ·{" "}
+                  <span className="mono">--keep 14</span>
+                </span>
+                <span>Linux / macOS 写进 crontab，Windows 用任务计划程序，每天定时跑一次即可。</span>
               </div>
             </section>
 

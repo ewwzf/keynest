@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
@@ -7,6 +7,7 @@ import { clientIp, recordAudit } from "@/lib/audit";
 import { sessionHoursFor } from "@/lib/config";
 import { decryptValue } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { clearRateLimit, hitRateLimit } from "@/lib/rate-limit";
 import {
   consumeRecoveryCode,
   decryptRecoveryHashes,
@@ -17,21 +18,9 @@ import { SESSION_COOKIE, createSessionToken, sessionCookieOptions, verifyTotpCha
 import { verifyTotp } from "@/lib/totp";
 
 // 二步验证的尝试次数单独限流：密码那关的 5 次限制不能替这里兜底，
-// 否则拿到 challenge 的人可以慢慢穷举 6 位码。
-const attempts = new Map<string, { count: number; resetAt: number }>();
+// 否则拿到 challenge 的人可以慢慢穷举 6 位码。计数落库（rate_limits），重启不归零。
 const LIMIT = 5;
 const WINDOW_MS = 5 * 60_000;
-
-const hitLimit = (key: string): boolean => {
-  const now = Date.now();
-  const record = attempts.get(key);
-  if (!record || record.resetAt < now) {
-    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  record.count += 1;
-  return record.count > LIMIT;
-};
 
 type Body = { challenge?: unknown; code?: unknown; recoveryCode?: unknown };
 
@@ -58,7 +47,8 @@ export const POST = async (request: Request) => {
     return NextResponse.json({ error: "验证已过期，请重新登录" }, { status: 401 });
   }
 
-  if (hitLimit(userId)) {
+  const limit = await hitRateLimit(`totp:${userId}`, LIMIT, WINDOW_MS);
+  if (!limit.allowed) {
     return NextResponse.json({ error: "验证码错误次数过多，请五分钟后再试" }, { status: 429 });
   }
 
@@ -87,9 +77,16 @@ export const POST = async (request: Request) => {
       const hashes = decryptRecoveryHashes(user.id, user.totpRecoveryCodesCipher);
       remainingHashes = await consumeRecoveryCode(hashes, recoveryCode);
       if (remainingHashes) {
+        // 消耗成功的同时记一笔「恢复码使用」：计数 +1、记录时间、清掉旧的「知道了」标记，
+        // 这样下次打开控制台顶部会重新出现提醒条。
         await db
           .update(users)
-          .set({ totpRecoveryCodesCipher: encryptRecoveryHashes(user.id, remainingHashes) })
+          .set({
+            totpRecoveryCodesCipher: encryptRecoveryHashes(user.id, remainingHashes),
+            recoveryUsedCount: sql`${users.recoveryUsedCount} + 1`,
+            recoveryLastUsedAt: new Date(),
+            recoveryAlertDismissedAt: null
+          })
           .where(eq(users.id, user.id));
         recoveryRemaining = remainingHashes.length;
       }
@@ -102,7 +99,7 @@ export const POST = async (request: Request) => {
       return NextResponse.json({ error: "恢复码无效或已经用过" }, { status: 401 });
     }
 
-    attempts.delete(userId);
+    await clearRateLimit(`totp:${userId}`);
     await recordAudit({
       ...auditBase,
       action: "auth.totp_recovery_used",
@@ -115,7 +112,7 @@ export const POST = async (request: Request) => {
       await recordAudit({ ...auditBase, action: "auth.totp_failed" });
       return NextResponse.json({ error: "验证码不正确" }, { status: 401 });
     }
-    attempts.delete(userId);
+    await clearRateLimit(`totp:${userId}`);
   }
 
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));

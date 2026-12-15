@@ -118,6 +118,8 @@ export type SecurityOverview = {
     lastLoginAt: string | null;
     totpEnabled: boolean;
     recoveryRemaining: number | null;
+    recoveryUsedCount: number;
+    recoveryLastUsedAt: string | null;
   };
   crypto: { algorithm: string; kdf: string; version: string; keySource: string };
   session: { hours: number };

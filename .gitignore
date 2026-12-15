@@ -8,3 +8,4 @@ out/
 next-env.d.ts
 drizzle/meta/_journal.json.bak
 *.tsbuildinfo
+backups/

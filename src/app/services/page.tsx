@@ -62,7 +62,7 @@ export default async function ServicesPage() {
   };
 
   return (
-    <AppShell email={user.email} workspaceName={shell.config.workspaceName} initialCounts={shell.counts}>
+    <AppShell email={user.email} shell={shell}>
       <ServicesView initial={state} proxies={proxies} />
     </AppShell>
   );

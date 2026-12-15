@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "db:push": "drizzle-kit push",
     "db:seed": "tsx scripts/seed.ts",
-    "key:rotate": "tsx scripts/rotate-master-key.ts"
+    "key:rotate": "tsx scripts/rotate-master-key.ts",
+    "backup:auto": "tsx scripts/auto-backup.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

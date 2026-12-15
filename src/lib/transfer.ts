@@ -40,14 +40,15 @@ export type ExportAccount = {
   fields: { key: string; label: string | null; value: string; isSecret: boolean }[];
 };
 
-export type CsvFormat = "keynest" | "chrome" | "bitwarden" | "lastpass" | "generic";
+export type CsvFormat = "keynest" | "chrome" | "bitwarden" | "lastpass" | "generic" | "1pux";
 
 export const CSV_FORMAT_LABEL: Record<CsvFormat, string> = {
   keynest: "Keynest CSV",
   chrome: "Chrome / Edge 密码 CSV",
   bitwarden: "Bitwarden CSV",
   lastpass: "LastPass CSV",
-  generic: "通用 CSV"
+  generic: "通用 CSV",
+  "1pux": "1Password 1PUX"
 };
 
 // ---------- CSV 解析 / 序列化（RFC 4180） ----------

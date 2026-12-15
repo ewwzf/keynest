@@ -39,6 +39,7 @@ const NAV_ITEMS: { label: string; href: string; icon: IconName }[] = [
   { label: "服务器概览", href: "/servers", icon: "server" },
   { label: "操作日志", href: "/logs", icon: "clock" },
   { label: "配置管理", href: "/config", icon: "sliders" },
+  { label: "空间管理", href: "/spaces", icon: "layers" },
   { label: "设置与安全", href: "/settings", icon: "sliders" }
 ];
 

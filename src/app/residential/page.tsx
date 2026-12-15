@@ -21,7 +21,7 @@ export default async function ResidentialPage() {
     .orderBy(desc(residentialProxies.createdAt));
 
   return (
-    <AppShell email={user.email} workspaceName={shell.config.workspaceName} initialCounts={shell.counts}>
+    <AppShell email={user.email} shell={shell}>
       <ResidentialView
         initialProxies={rows.map(rowToProxyItem)}
         initialServiceEnabled={shell.config.residentialService}

@@ -53,7 +53,9 @@ export const GET = async () => {
   return NextResponse.json({
     email: user.email,
     totpEnabled: Boolean(user.totpSecretCipher),
-    recoveryRemaining
+    recoveryRemaining,
+    recoveryUsedCount: user.recoveryUsedCount,
+    recoveryLastUsedAt: user.recoveryLastUsedAt ? user.recoveryLastUsedAt.toISOString() : null
   });
 };
 
@@ -119,7 +121,10 @@ export const PUT = async (request: Request) => {
     .update(users)
     .set({
       totpSecretCipher: encryptValue(candidate.secret, `user:${userId}`, "totp"),
-      totpRecoveryCodesCipher: encryptRecoveryHashes(userId, recoveryHashes)
+      totpRecoveryCodesCipher: encryptRecoveryHashes(userId, recoveryHashes),
+      recoveryUsedCount: 0,
+      recoveryLastUsedAt: null,
+      recoveryAlertDismissedAt: null
     })
     .where(eq(users.id, userId));
   pending.delete(userId);
@@ -171,7 +176,13 @@ export const DELETE = async (request: Request) => {
   const hadRecoveryCodes = Boolean(user.totpRecoveryCodesCipher);
   await db
     .update(users)
-    .set({ totpSecretCipher: null, totpRecoveryCodesCipher: null })
+    .set({
+      totpSecretCipher: null,
+      totpRecoveryCodesCipher: null,
+      recoveryUsedCount: 0,
+      recoveryLastUsedAt: null,
+      recoveryAlertDismissedAt: null
+    })
     .where(eq(users.id, userId));
   await recordAudit({
     actorId: userId,

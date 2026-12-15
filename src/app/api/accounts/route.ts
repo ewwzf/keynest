@@ -36,15 +36,21 @@ export const GET = async (request: Request) => {
   if (favorite) conditions.push(eq(accounts.favorite, true));
   if (tag) conditions.push(sql`${accounts.tags} @> ARRAY[${tag}]::text[]`);
   if (q) {
-    const like = `%${q}%`;
-    const search = or(
-      ilike(accounts.title, like),
-      ilike(accounts.username, like),
-      ilike(accounts.url, like),
-      ilike(accounts.notes, like),
-      sql`array_to_string(${accounts.tags}, ' ') ILIKE ${like}`
-    );
-    if (search) conditions.push(search);
+    // 搜索增强：按空白拆成多个关键词，关键词之间 AND、每个词对 5 个字段 OR。
+    // 显式转义 LIKE 通配符（\ % _），避免搜「100%」或「a_b」时变成模式匹配。
+    const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
+    const tokens = q.split(/\s+/).filter(Boolean).slice(0, 8);
+    for (const token of tokens) {
+      const like = `%${escapeLike(token)}%`;
+      const search = or(
+        ilike(accounts.title, like),
+        ilike(accounts.username, like),
+        ilike(accounts.url, like),
+        ilike(accounts.notes, like),
+        sql`array_to_string(${accounts.tags}, ' ') ILIKE ${like}`
+      );
+      if (search) conditions.push(search);
+    }
   }
 
   const scope = and(eq(accounts.projectId, projectId), isNull(accounts.deletedAt));

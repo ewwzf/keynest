@@ -108,13 +108,28 @@ export function SecurityView() {
               className="stat"
               style={
                 {
-                  "--stat-dot": remaining === null || remaining === undefined ? "#9aa7bd" : remaining > 0 ? "#6e8bff" : "#ff9b9b"
+                  "--stat-dot":
+                    remaining === null || remaining === undefined
+                      ? "#9aa7bd"
+                      : remaining > 2
+                        ? "#6e8bff"
+                        : remaining > 0
+                          ? "#ffc978"
+                          : "#ff9b9b"
                 } as CSSProperties
               }
             >
               <span className="stat-label">恢复码剩余</span>
               <span className="stat-value">{remaining === null || remaining === undefined ? "—" : remaining}</span>
-              <span className="stat-sub">{remaining === null || remaining === undefined ? "未生成" : "一次性，用过即作废"}</span>
+              <span className="stat-sub">
+                {remaining === null || remaining === undefined
+                  ? "未生成"
+                  : remaining === 0
+                    ? "已用完，建议立即重新生成"
+                    : remaining <= 2
+                      ? "余量偏低，建议重新生成"
+                      : "一次性，用过即作废"}
+              </span>
             </div>
             <div
               className="stat"
@@ -125,6 +140,29 @@ export function SecurityView() {
               <span className="stat-sub">7 天内共 {data.risks.last7d} 次（验证码 / 恢复码 / 关闭二步失败）</span>
             </div>
           </section>
+
+          {totpEnabled && (user.recoveryUsedCount > 0 || (remaining !== null && remaining !== undefined && remaining <= 2)) ? (
+            <div className="banner recovery-warning">
+              <span className="banner-ico">
+                <Icon name="alert" size={16} />
+              </span>
+              <div className="banner-copy">
+                <strong>
+                  {user.recoveryUsedCount > 0
+                    ? `恢复码自上次生成以来已被使用 ${user.recoveryUsedCount} 次`
+                    : `恢复码只剩 ${remaining ?? 0} 个`}
+                </strong>
+                <span>
+                  {user.recoveryUsedCount > 0 && user.recoveryLastUsedAt
+                    ? `最近一次使用：${formatDateTime(user.recoveryLastUsedAt)}。如果不是你本人操作，说明验证器可能已落入他人之手，建议立即重新生成恢复码。`
+                    : "验证器一旦丢失将无法登录，请尽快在「设置与安全」里重新生成一组恢复码。"}
+                </span>
+              </div>
+              <a className="btn btn-sm btn-primary" href="/settings#recovery">
+                重新生成
+              </a>
+            </div>
+          ) : null}
 
           <div className="cols-2">
             <section className="panel">
@@ -160,7 +198,16 @@ export function SecurityView() {
                 </div>
                 <div className="kv-row">
                   <span className="kv-key">恢复码登录</span>
-                  <span className="kv-val">{data.recoveryUsed} 次（累计）</span>
+                  <span className="kv-val">
+                    {data.recoveryUsed} 次（累计）
+                    {user.recoveryUsedCount > 0 ? (
+                      <span className="dim">
+                        {" "}
+                        · 本轮已用 {user.recoveryUsedCount} 次
+                        {user.recoveryLastUsedAt ? `，最近 ${formatDateTime(user.recoveryLastUsedAt)}` : ""}
+                      </span>
+                    ) : null}
+                  </span>
                 </div>
               </div>
               <p className="panel-note">

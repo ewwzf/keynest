@@ -61,7 +61,9 @@ export const GET = async () => {
         createdAt: users.createdAt,
         lastLoginAt: users.lastLoginAt,
         totpSecretCipher: users.totpSecretCipher,
-        totpRecoveryCodesCipher: users.totpRecoveryCodesCipher
+        totpRecoveryCodesCipher: users.totpRecoveryCodesCipher,
+        recoveryUsedCount: users.recoveryUsedCount,
+        recoveryLastUsedAt: users.recoveryLastUsedAt
       })
       .from(users)
       .where(eq(users.id, userId))
@@ -137,7 +139,9 @@ export const GET = async () => {
       createdAt: user.createdAt.toISOString(),
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
       totpEnabled: Boolean(user.totpSecretCipher),
-      recoveryRemaining: countRecoveryRemaining(userId, user.totpRecoveryCodesCipher)
+      recoveryRemaining: countRecoveryRemaining(userId, user.totpRecoveryCodesCipher),
+      recoveryUsedCount: user.recoveryUsedCount,
+      recoveryLastUsedAt: user.recoveryLastUsedAt ? user.recoveryLastUsedAt.toISOString() : null
     },
     crypto: {
       algorithm: "AES-256-GCM",

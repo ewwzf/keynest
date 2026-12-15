@@ -38,6 +38,7 @@ export default async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     "/accounts/:path*",
+    "/spaces/:path*",
     "/residential/:path*",
     "/services/:path*",
     "/security/:path*",

@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-type Status = { email: string; totpEnabled: boolean; recoveryRemaining: number | null };
+import { formatDateTime } from "@/lib/format";
+
+import { Icon } from "./icons";
+
+type Status = {
+  email: string;
+  totpEnabled: boolean;
+  recoveryRemaining: number | null;
+  recoveryUsedCount: number;
+  recoveryLastUsedAt: string | null;
+};
 type Setup = { secret: string; displaySecret: string; uri: string };
 
 export function SettingsView({ email }: { email: string }) {
@@ -28,6 +38,14 @@ export function SettingsView({ email }: { email: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 从顶部提醒条点「重新生成」会带 #recovery 过来；恢复码区块要等状态加载完才渲染，这里补一次滚动
+  useEffect(() => {
+    if (!status) return;
+    if (window.location.hash === "#recovery") {
+      document.getElementById("recovery")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [status]);
 
   const copy = async (text: string) => {
     await navigator.clipboard.writeText(text);
@@ -221,7 +239,7 @@ export function SettingsView({ email }: { email: string }) {
           ) : null}
 
           {status?.totpEnabled ? (
-            <div className="recovery-block">
+            <div className="recovery-block" id="recovery">
               <div className="recovery-head">
                 <div>
                   <div className="panel-sub-title">一次性恢复码</div>
@@ -231,7 +249,7 @@ export function SettingsView({ email }: { email: string }) {
                 </div>
                 <span
                   className={`status-pill ${
-                    remaining === null || remaining === undefined ? "off" : remaining > 0 ? "on" : "warn"
+                    remaining === null || remaining === undefined ? "off" : remaining > 2 ? "on" : "warn"
                   }`}
                 >
                   {remaining === null || remaining === undefined
@@ -241,6 +259,16 @@ export function SettingsView({ email }: { email: string }) {
                       : `剩余 ${remaining} 个`}
                 </span>
               </div>
+
+              {status.recoveryUsedCount > 0 && status.recoveryLastUsedAt ? (
+                <div className="recovery-used-note" role="status">
+                  <Icon name="alert" size={14} />
+                  <span>
+                    恢复码自上次生成以来已使用 <strong>{status.recoveryUsedCount}</strong> 次，最近一次在{" "}
+                    {formatDateTime(status.recoveryLastUsedAt)}。如果不是你本人操作，请立即重新生成。
+                  </span>
+                </div>
+              ) : null}
 
               {codes ? (
                 <div className="recovery-codes">
