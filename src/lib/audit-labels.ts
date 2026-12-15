@@ -12,9 +12,13 @@ export const ACTION_LABEL: Record<string, string> = {
   "account.update": "更新账号",
   "account.favorite": "切换收藏",
   "account.delete": "删除账号",
+  "account.import": "批量导入账号",
   "account.reveal": "查看字段",
   "account.version_view": "查看历史版本",
   "account.version_restore": "回滚到旧版本",
+  "backup.export": "导出备份 / 数据",
+  "backup.restore": "从备份恢复",
+  "system.key_rotate": "轮换主密钥",
   "security.totp_begin": "开始绑定验证器",
   "security.totp_enabled": "启用两步验证",
   "security.totp_disabled": "关闭两步验证",
@@ -65,4 +69,4 @@ export const RISK_ACTIONS = [
 export const isRiskAction = (action: string): boolean => (RISK_ACTIONS as readonly string[]).includes(action);
 
 // 产生明文出口的动作（明文访问审计）
-export const REVEAL_ACTIONS = ["account.reveal", "residential.reveal", "account.version_view"] as const;
+export const REVEAL_ACTIONS = ["account.reveal", "residential.reveal", "account.version_view", "backup.export"] as const;

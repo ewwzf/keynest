@@ -12,6 +12,7 @@ import { AccountDrawer } from "./account-drawer";
 import { AccountDialog } from "./account-dialog";
 import { BrandLogo } from "./brand-logo";
 import { Icon } from "./icons";
+import { TransferDialog } from "./transfer-dialog";
 
 const EMPTY_COUNTS: AccountCounts = {
   all: 0,
@@ -80,6 +81,7 @@ export function VaultApp({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -105,12 +107,21 @@ export function VaultApp({
     }
   };
 
-  // 侧栏「新建账号」是 /accounts?new=1：打开弹窗后把参数从地址栏抹掉，刷新不会再弹
+  // 侧栏 / 命令面板通过地址栏参数触发动作：
+  //   ?new=1 打开新建弹窗 · ?open=<id> 打开详情抽屉 · ?transfer=1 打开导入导出
+  // 处理完立刻把参数从地址栏抹掉，刷新或回退时不会再次弹出
   useEffect(() => {
-    if (searchParams.get("new") !== "1") return;
-    setDialogOpen(true);
+    const openId = searchParams.get("open");
+    const wantNew = searchParams.get("new") === "1";
+    const wantTransfer = searchParams.get("transfer") === "1";
+    if (!openId && !wantNew && !wantTransfer) return;
+    if (wantNew) setDialogOpen(true);
+    if (openId) setSelectedId(openId);
+    if (wantTransfer) setTransferOpen(true);
     const next = new URLSearchParams(searchParams.toString());
     next.delete("new");
+    next.delete("open");
+    next.delete("transfer");
     const qs = next.toString();
     router.replace(qs ? `/accounts?${qs}` : "/accounts", { scroll: false });
   }, [router, searchParams]);
@@ -179,20 +190,15 @@ export function VaultApp({
     void load();
   }, [load]);
 
-  // ⌘K / Ctrl+K 聚焦搜索，非输入态按 / 也能搜，N 新建；Esc 关闭浮层
+  // 非输入态按 / 聚焦本页搜索，N 新建；⌘K 命令面板由 AppShell 统一接管；Esc 关闭浮层
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing =
         Boolean(target) &&
         (target!.tagName === "INPUT" || target!.tagName === "TEXTAREA" || target!.tagName === "SELECT" || target!.isContentEditable);
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
-        return;
-      }
-      if (event.key === "/" && !typing && !dialogOpen && !selectedId && !activityOpen) {
+      const anyOverlay = dialogOpen || selectedId || activityOpen || transferOpen;
+      if (event.key === "/" && !typing && !anyOverlay) {
         event.preventDefault();
         searchRef.current?.focus();
         return;
@@ -203,9 +209,7 @@ export function VaultApp({
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        !dialogOpen &&
-        !selectedId &&
-        !activityOpen
+        !anyOverlay
       ) {
         event.preventDefault();
         setDialogOpen(true);
@@ -215,11 +219,12 @@ export function VaultApp({
         setSelectedId(null);
         setDialogOpen(false);
         setActivityOpen(false);
+        setTransferOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activityOpen, dialogOpen, selectedId]);
+  }, [activityOpen, dialogOpen, selectedId, transferOpen]);
 
   const clearFilters = () => {
     setCategory("all");
@@ -365,6 +370,10 @@ export function VaultApp({
             <p className="page-sub">{subtitle}</p>
           </div>
           <div className="page-head-actions">
+            <button className="btn btn-ghost btn-lg" onClick={() => setTransferOpen(true)} title="导入账号 / 导出加密备份">
+              <Icon name="database" size={15} />
+              导入导出
+            </button>
             <button className="btn btn-ghost btn-lg" onClick={() => setActivityOpen(true)} title="最近 80 条审计记录">
               <Icon name="clock" size={15} />
               最近动态
@@ -419,7 +428,7 @@ export function VaultApp({
                 <Icon name="x" size={12} />
               </button>
             ) : (
-              <span className="kbd">⌘K</span>
+              <span className="kbd">/</span>
             )}
           </div>
 
@@ -671,7 +680,7 @@ export function VaultApp({
           <span>
             <b>AES-256-GCM</b> 字段级加密 · 主密钥经 HKDF 按账号派生，库里只有密文
           </span>
-          <span className="dim">⌘K 或 / 搜索 · N 新建 · 点卡片看详情 · 每次显示明文都会写审计</span>
+          <span className="dim">⌘K 命令面板 · / 搜索 · N 新建 · 点卡片看详情 · 每次显示明文都会写审计</span>
         </footer>
       </main>
 
@@ -697,6 +706,17 @@ export function VaultApp({
       ) : null}
 
       {activityOpen ? <ActivityPanel onClose={() => setActivityOpen(false)} /> : null}
+
+      {transferOpen ? (
+        <TransferDialog
+          onClose={() => setTransferOpen(false)}
+          onImported={() => {
+            void load();
+            window.dispatchEvent(new Event("keynest:refresh-sidebar"));
+          }}
+          notify={notify}
+        />
+      ) : null}
 
       {toast ? <div className="toast">{toast}</div> : null}
     </>

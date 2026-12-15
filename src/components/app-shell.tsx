@@ -8,6 +8,7 @@ import { CATEGORIES } from "@/lib/catalog";
 import type { SidebarCounts } from "@/lib/types";
 
 import { KeynestMark } from "./brand-logo";
+import { CommandPalette } from "./command-palette";
 import { Icon } from "./icons";
 
 // 所有受保护页面共用的外壳：左侧毛玻璃侧栏 + 右侧内容区（children 自己渲染 <main className="main">）
@@ -26,6 +27,19 @@ export function AppShell({
   const searchParams = useSearchParams();
   const router = useRouter();
   const [counts, setCounts] = useState<SidebarCounts>(initialCounts);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // ⌘K / Ctrl+K 在任意页面打开命令面板（全局搜索 + 快捷操作 + 跳转）
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // 每次服务端导航都会带新的 initialCounts，同步进来
   useEffect(() => {
@@ -78,6 +92,12 @@ export function AppShell({
             <div className="brand-sub">Private Vault</div>
           </div>
         </div>
+
+        <button type="button" className="side-search" onClick={() => setPaletteOpen(true)} title="命令面板（⌘K）">
+          <Icon name="search" size={14} />
+          <span>搜索或跳转…</span>
+          <span className="kbd">⌘K</span>
+        </button>
 
         <Link href="/accounts?new=1" className="side-new" title="新建账号（快捷键 N）">
           <Icon name="plus" size={14} />
@@ -209,6 +229,8 @@ export function AppShell({
       </aside>
 
       {children}
+
+      {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
     </div>
   );
 }

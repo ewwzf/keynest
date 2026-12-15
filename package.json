@@ -9,7 +9,8 @@
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
     "db:push": "drizzle-kit push",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:seed": "tsx scripts/seed.ts",
+    "key:rotate": "tsx scripts/rotate-master-key.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
