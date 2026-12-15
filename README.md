@@ -43,6 +43,30 @@ users ──< projects ──< accounts ──< account_fields
 - `account_fields` 是密文的家，`(account_id, key)` 唯一
 - `account_versions` 每次更新写一整份加密快照，`(account_id, version)` 唯一
 
+## 两步验证（TOTP）
+
+自己实现了 RFC 6238（SHA1 / 6 位 / 30 秒窗口 ±1），不引第三方库——这段代码要经得起逐行读。TOTP 密钥复用字段级加密，用伪账号 `user:<userId>` + 字段名 `totp` 派生密钥，所以没有另开一套加密路径。
+
+流程分两段，密码对了不算登录：
+
+1. `POST /api/auth/login` 校验通过但用户启用了 TOTP → 只返回 5 分钟短命 challenge（scope=`totp`），**不下发 session cookie**
+2. `POST /api/auth/totp` 用 challenge + 6 位码换正式 session
+
+没下发 session 是故意的：proxy 认 cookie，半登录状态如果能读到 `/accounts`，二步就白做了。
+
+- 启用：`/settings` → 生成候选 secret（只存进程内存，5 分钟不确认就作废）→ 输入 App 里的码 → 验过才落库
+- 关闭：必须同时给当前密码 + 当前验证码，防止 session 被劫持后直接摘掉二步
+- 一次性恢复码还没做，丢验证器目前只能清理 `users.totp_secret_cipher`
+
+## 版本回溯
+
+每次改动（PATCH / 恢复）都往 `account_versions` 写一整份**加密快照**，`(account_id, version)` 唯一。抽屉里「版本历史」→ 展开任一版本 → 看当时字段 → 恢复。
+
+两个语义细节：
+
+- **快照里缺键 ≠ 当时被清空**。恢复时用 `snapshot.username === undefined ? 当前值 : snapshot.username`，只有显式 `null` 才代表"当时就是没有"。否则老版本会把后来补的 username / tags 抹掉。
+- **恢复本身也生成新版本**，所以回滚可以再回滚，不是破坏性操作。
+
 ## 本地启动
 
 前置：Node ≥ 22、PostgreSQL 14+。
@@ -70,16 +94,19 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"   # 
 src/
   app/
     api/
-      accounts/          # 列表、详情、reveal
-      auth/              # 登录、登出
+      accounts/          # 列表、详情、reveal、versions（列表/快照/恢复）
+      auth/              # 登录、二步验证、登出
+      account/security/  # TOTP 启停
       audit/             # 审计查询
     accounts/            # 主界面（服务端守卫）
-    login/
+    settings/            # 登录安全设置
+    login/               # 两段式：密码 → 验证码
   components/            # 客户端交互：列表、抽屉、编辑弹窗
   lib/
     crypto.ts            # 加密原语，无业务依赖
     db.ts  schema.ts     # Drizzle
     auth.ts session.ts   # 会话
+    totp.ts              # RFC 6238，无依赖
     catalog.ts           # 分类与字段模板
 scripts/seed.ts
 drizzle/                 # 生成的 SQL 迁移
@@ -90,19 +117,20 @@ drizzle/                 # 生成的 SQL 迁移
 - `npm run build` 通过
 - 8 条种子数据入库，字段全部为密文（可直接 `select value_cipher from account_fields` 查看）
 - reveal 后 `audit_events` 出现对应记录
+- TOTP 端到端：启用 → 登出 → 密码换 challenge → 验证码换 session → 能读账号；错误码被限流且写审计
+- 版本回溯端到端：改一次生成一版 → 展开看快照 → 恢复旧版 → 字段回来且生成新版本；老快照缺 username 键时不再清空当前值
 
 ## 还没做
 
 按优先级：
 
-1. **TOTP 生成器**——`users.totp_secret_cipher` 列已预留，登录二次验证未接
-2. **版本回溯界面**——表和写入逻辑都在，缺一个"查看历史版本"的抽屉
-3. **导入**——CSV / 1Password 1PUX / Chrome 密码导出
-4. **导出与备份**——加密备份包 + 恢复脚本
-5. **主密钥轮换**——版本位留好了，缺"用新主密钥重加密全库"的迁移命令
-6. **多空间**——表结构支持，UI 只有一个默认空间
-7. **搜索增强**——目前是标题/账号/标签的 ILIKE，量大了要上 pg_trgm 或全文索引
-8. **限流持久化**——登录限流现在是进程内 Map，多实例要换 Redis
+1. **一次性恢复码**——丢了验证器目前只能改库关闭二步
+2. **导入**——CSV / 1Password 1PUX / Chrome 密码导出
+3. **导出与备份**——加密备份包 + 恢复脚本
+4. **主密钥轮换**——版本位留好了，缺"用新主密钥重加密全库"的迁移命令
+5. **多空间**——表结构支持，UI 只有一个默认空间
+6. **搜索增强**——目前是标题/账号/标签的 ILIKE，量大了要上 pg_trgm 或全文索引
+7. **限流持久化**——登录与二步限流现在是进程内 Map，多实例要换 Redis
 
 ## 不做什么
 

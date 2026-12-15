@@ -39,3 +39,23 @@ export const sessionCookieOptions = {
   secure: process.env.COOKIE_SECURE === "1",
   maxAge: SESSION_DAYS * 24 * 60 * 60
 };
+
+// 密码通过、TOTP 还没过的中间态：短命 token，只能换一次二步验证。
+// 不复用 session cookie，避免「半登录」状态被 proxy 当成已登录。
+export const createTotpChallenge = async (userId: string): Promise<string> =>
+  new SignJWT({ scope: "totp" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(userId)
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(secretKey());
+
+export const verifyTotpChallenge = async (token: string): Promise<string | null> => {
+  try {
+    const { payload } = await jwtVerify(token, secretKey());
+    if (payload.scope !== "totp" || !payload.sub) return null;
+    return payload.sub;
+  } catch {
+    return null;
+  }
+};
