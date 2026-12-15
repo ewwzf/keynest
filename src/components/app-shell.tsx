@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CATEGORIES } from "@/lib/catalog";
 import type { SidebarCounts } from "@/lib/types";
 
+import { KeynestMark } from "./brand-logo";
 import { Icon } from "./icons";
 
 // 所有受保护页面共用的外壳：左侧毛玻璃侧栏 + 右侧内容区（children 自己渲染 <main className="main">）
@@ -69,7 +70,7 @@ export function AppShell({
     <div className="app">
       <aside className="side">
         <div className="side-brand">
-          <span className="brand-mark">K</span>
+          <KeynestMark size={34} />
           <div className="brand-copy">
             <div className="brand-name" title={workspaceName}>
               {workspaceName}

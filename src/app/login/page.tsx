@@ -3,6 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 
+import { KeynestMark } from "@/components/brand-logo";
+
 type Step = "password" | "totp";
 
 const secondsLeft = () => 30 - (Math.floor(Date.now() / 1000) % 30);
@@ -113,7 +115,7 @@ const LoginForm = () => {
     <div className="auth-wrap">
       <div className="auth-card">
         <div className="brand" style={{ borderRight: 0, paddingRight: 0 }}>
-          <span className="brand-mark">K</span>
+          <KeynestMark size={32} />
           <div>
             <div className="brand-name">Keynest</div>
             <div className="brand-sub">vault</div>

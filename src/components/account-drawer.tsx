@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { CATEGORIES, categoryAccent, categoryLabel, statusLabel, type AccountStatus } from "@/lib/catalog";
+import { CATEGORIES, categoryLabel, statusLabel, type AccountStatus } from "@/lib/catalog";
 import type { AccountDetail, AccountSnapshot, VersionSummary } from "@/lib/types";
 
 import { AccountDialog } from "./account-dialog";
+import { BrandLogo } from "./brand-logo";
 import { Icon } from "./icons";
 
 const statusTone = (status: string): string => {
@@ -148,8 +149,6 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
     onChanged();
   };
 
-  const accent = detail ? categoryAccent(detail.category) : "#6e8bff";
-
   const loadVersions = async () => {
     setVersionOpen(true);
     setVersions(null);
@@ -207,9 +206,12 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
       <div className="overlay" onClick={onClose} />
       <aside className="drawer" role="dialog" aria-label="账号详情">
         <div className="drawer-head">
-          <span className="avatar" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
-            {detail?.title.slice(0, 1).toUpperCase() ?? "·"}
-          </span>
+          <BrandLogo
+            title={detail?.title ?? "·"}
+            url={detail?.url}
+            username={detail?.username}
+            category={detail?.category}
+          />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="card-title" style={{ fontSize: 16 }}>
               {detail?.title ?? "加载中…"}
