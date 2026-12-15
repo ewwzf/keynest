@@ -168,9 +168,7 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
                       <div className="field-label">
                         {field.label ?? field.key}
                         {!field.isSecret ? <span className="badge badge-mint">非敏感</span> : null}
-                        <span className="mono dim" style={{ fontSize: 10.5 }}>
-                          {field.key}
-                        </span>
+                        <span className="field-key">{field.key}</span>
                       </div>
                       <div className={`field-value ${isOpen ? "" : "masked"}`}>
                         {isOpen ? revealed[field.key] : "••••••••••"}

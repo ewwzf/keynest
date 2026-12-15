@@ -175,11 +175,17 @@ export function VaultApp({ email }: { email: string }) {
           </div>
         ) : null}
 
-        {rows.map((row) => (
+        {rows.map((row, index) => (
           <button
             key={row.id}
             className="card"
-            style={{ "--accent-line": categoryAccent(row.category) } as CSSProperties}
+            style={{ "--accent-line": categoryAccent(row.category), "--i": index } as CSSProperties}
+            onPointerMove={(event) => {
+              // 让卡片高光跟随指针；只写 CSS 变量，不触发 React 重渲染
+              const rect = event.currentTarget.getBoundingClientRect();
+              event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+              event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
+            }}
             onClick={() => setSelectedId(row.id)}
           >
             <div className="card-head">
@@ -214,7 +220,22 @@ export function VaultApp({ email }: { email: string }) {
             </div>
           </button>
         ))}
+
+        <button className="card card-new" style={{ "--i": rows.length } as CSSProperties} onClick={() => setDialogOpen(true)}>
+          <span className="plus">+</span>
+          <span style={{ fontWeight: 560 }}>新建账号</span>
+          <span className="dim" style={{ fontSize: 11.5 }}>
+            选分类，字段模板自动补齐
+          </span>
+        </button>
       </div>
+
+      <footer className="vault-foot">
+        <span>
+          <b>AES-256-GCM</b> 字段级加密 · 主密钥经 HKDF 按账号派生，库里只有密文
+        </span>
+        <span className="dim">⌘K 聚焦搜索 · 点卡片看详情 · 每次显示明文都会写审计</span>
+      </footer>
 
       {selectedId ? (
         <AccountDrawer
