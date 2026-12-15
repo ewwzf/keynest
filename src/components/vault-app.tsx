@@ -274,6 +274,8 @@ const ACTION_LABEL: Record<string, string> = {
   "auth.password_ok_totp_required": "密码通过 · 等待验证码",
   "auth.totp": "两步验证登录",
   "auth.totp_failed": "验证码错误",
+  "auth.totp_recovery_used": "恢复码登录",
+  "auth.totp_recovery_failed": "恢复码无效",
   "account.create": "新建账号",
   "account.update": "更新账号",
   "account.delete": "删除账号",
@@ -283,7 +285,10 @@ const ACTION_LABEL: Record<string, string> = {
   "security.totp_begin": "开始绑定验证器",
   "security.totp_enabled": "启用两步验证",
   "security.totp_disabled": "关闭两步验证",
-  "security.totp_disable_failed": "关闭两步失败"
+  "security.totp_disable_failed": "关闭两步失败",
+  "security.recovery_codes_created": "生成恢复码",
+  "security.recovery_codes_regenerated": "重新生成恢复码",
+  "security.recovery_codes_failed": "恢复码操作失败"
 };
 
 function ActivityPanel({ onClose }: { onClose: () => void }) {
