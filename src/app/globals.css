@@ -3742,3 +3742,86 @@ label.lbl {
     transform: none;
   }
 }
+
+/* ---------- 品牌 Logo 图标 ---------- */
+
+/* 真实品牌 Logo：品牌色玻璃底 + 单色矢量字标 */
+.avatar.brand-tile {
+  position: relative;
+  color: var(--brand);
+  background:
+    radial-gradient(120% 120% at 22% 14%, color-mix(in srgb, var(--brand) 46%, transparent), transparent 70%),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
+  border: 1px solid color-mix(in srgb, var(--brand) 42%, rgba(255, 255, 255, 0.1));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 10px 22px -14px color-mix(in srgb, var(--brand) 92%, transparent);
+  overflow: hidden;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.avatar.brand-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 48%);
+  pointer-events: none;
+}
+
+.avatar.brand-tile svg {
+  position: relative;
+  z-index: 1;
+  width: 54%;
+  height: 54%;
+  display: block;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.28));
+}
+
+/* 深色品牌（GitHub / X / PayPal…）改用浅色字标，深色玻璃底保留一点品牌色 */
+.avatar.brand-tile[data-ink="light"] {
+  color: #f5f7ff;
+  background:
+    radial-gradient(120% 120% at 22% 14%, color-mix(in srgb, var(--brand) 62%, transparent), transparent 74%),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.03));
+  border-color: color-mix(in srgb, var(--brand) 48%, rgba(255, 255, 255, 0.2));
+}
+
+.avatar.brand-tile[data-ink="light"] svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+.card:hover .avatar.brand-tile,
+.trow:hover .avatar.brand-tile {
+  transform: scale(1.05);
+}
+
+/* Keynest 自有品牌标（侧栏 / 登录页 / favicon 同款） */
+.kn-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  line-height: 0;
+  border-radius: 30%;
+}
+
+.kn-mark svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 8px 16px rgba(80, 108, 240, 0.45));
+}
+
+/* 新建 / 编辑弹窗标题左侧的品牌预览 */
+.modal-head-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.modal-head-main .avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  font-size: 13px;
+}

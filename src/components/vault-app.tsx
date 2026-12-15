@@ -10,6 +10,7 @@ import type { AccountCounts, AccountListItem, AuditRow } from "@/lib/types";
 
 import { AccountDrawer } from "./account-drawer";
 import { AccountDialog } from "./account-dialog";
+import { BrandLogo } from "./brand-logo";
 import { Icon } from "./icons";
 
 const EMPTY_COUNTS: AccountCounts = {
@@ -525,9 +526,12 @@ export function VaultApp({
                   {quickActions(row)}
 
                   <div className="card-head">
-                    <span className="avatar" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
-                      {row.title.slice(0, 1).toUpperCase()}
-                    </span>
+                    <BrandLogo
+                      title={row.title}
+                      url={row.url}
+                      username={row.username}
+                      category={row.category}
+                    />
                     <div className="card-id">
                       <div className="card-title">{row.title}</div>
                       <div className="card-sub">{row.username ?? row.url ?? "未填写账号"}</div>
@@ -621,9 +625,13 @@ export function VaultApp({
                   onKeyDown={(event) => onCardKeyDown(event, row)}
                 >
                   <span className="trow-main">
-                    <span className="avatar avatar-sm" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
-                      {row.title.slice(0, 1).toUpperCase()}
-                    </span>
+                    <BrandLogo
+                      title={row.title}
+                      url={row.url}
+                      username={row.username}
+                      category={row.category}
+                      size="sm"
+                    />
                     <span className="trow-id">
                       <span className="trow-title">{row.title}</span>
                       <span className="trow-sub mono">{row.username ?? row.url ?? "未填写账号"}</span>

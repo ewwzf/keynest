@@ -137,7 +137,8 @@ src/
     residential/  services/  security/  servers/  logs/  config/
     settings/            # 登录安全设置
     login/               # 两段式：密码 → 验证码
-  components/            # app-shell、各页 view、列表、抽屉、编辑弹窗、toast
+    icon.svg             # favicon（Keynest 钥匙标）
+  components/            # app-shell、各页 view、列表、抽屉、编辑弹窗、toast、brand-logo
   lib/
     crypto.ts            # 加密原语，无业务依赖
     db.ts  schema.ts     # Drizzle
@@ -145,11 +146,13 @@ src/
     totp.ts              # RFC 6238，无依赖
     recovery.ts          # 一次性恢复码：生成 / argon2 哈希 / 消耗
     catalog.ts           # 分类与字段模板
+    logos.ts logo-data.ts # 品牌 Logo：域名/标题匹配规则 + 75 个内置矢量（Simple Icons / SVGL）
     config.ts            # 工作台配置：默认值 / 归一化 / 读写
     residential.ts proxy-access.ts   # 静态住宅元数据与归属校验
     audit-labels.ts      # 审计动作 → 中文标签 / 分组 / 风险判定
     sidebar.ts format.ts # 侧栏计数、格式化工具
 scripts/seed.ts
+scripts/fetch-logos.mjs  # 重新生成 logo-data.ts（联网拉 Simple Icons / SVGL）
 drizzle/                 # 生成的 SQL 迁移
 ```
 
@@ -165,6 +168,7 @@ drizzle/                 # 生成的 SQL 迁移
 - 账号页增强实测：卡片/列表切换与刷新后记忆、行内收藏切换（标签保留、更新时间不变、版本号不涨、审计 `account.favorite`）、复制账号、抽屉状态徽标与复制打勾、弹窗分类胶囊切模板、密码生成器（关符号后仅字母数字、使用此密码填入、提交建号显示「即将到期」徽标，测完已清理）
 - 校验器修复：`createAccountSchema` / `createProxySchema` 的 default 不再进入 update 的 partial，避免只提交部分字段（如只改收藏、只改线路名）时把 tags 清空或把 status 重置为 active
 - 控制台端到端（API 冒烟 + 浏览器实测）：静态住宅新建/显示账密/TCP 检测（可达与 ECONNREFUSED 两例）/启停/改标签保留原密码/改密码；服务总开关关闭期间 reveal、新建、启停均 403 且页面只读；`/logs` 分组筛选与关键词搜索；`/config` 改名保存后侧栏品牌即时同步并改回；`/accounts?category=ai`、`?tag=` 与清除筛选回归
+- 品牌 Logo 实测：8 个演示账号在卡片 / 列表 / 详情抽屉 / 编辑弹窗标题全部命中真实矢量（OpenAI / X / Stripe / Alibaba Cloud / GitHub / Cloudflare / Gmail / Anthropic），深色品牌自动切浅色字标；弹窗改标题即时切换（输入 `Midjourney` 未收录 → 回退首字母色块，改 `Stripe` → 实时变品牌标）；侧栏、登录页与 `/icon.svg` favicon 统一为 Keynest 钥匙标
 
 ## 还没做
 
@@ -196,4 +200,5 @@ drizzle/                 # 生成的 SQL 迁移
 - 详情抽屉：头部状态徽标、用户名/邮箱一键复制、网址外链图标、字段复制成功短暂打勾反馈；删除/编辑按钮带图标
 - 收藏切换走 `PATCH /api/accounts/:id {favorite}` 的快捷分支：不刷新更新时间、不重写字段、不生成版本快照，审计记为 `account.favorite`
 - 背景：三团极光缓慢漂移 + 星点 + 颗粒噪点，暗色不再是纯黑块；卡片 / 侧栏 / 抽屉 / 弹窗共用 `--glass-*` 玻璃变量
+- 品牌图标：账号头像用真实品牌 Logo（单色矢量 + 品牌色玻璃底，`--brand` 驱动描边/光晕/径向渐变），按「网址域名 → 标题关键词 → 邮箱域名」顺序匹配，深色品牌（GitHub、X、PayPal…）按相对亮度自动换浅色字标；内置 75 个品牌，认不出来才回退首字母色块。侧栏与登录页的「K」换成 Keynest 钥匙标（`KeynestMark`，与 favicon 同款）。Logo 矢量来自 Simple Icons（CC0-1.0）与 SVGL，商标归各品牌所有，仅作账号来源标识使用
 - 已知约束：`backdrop-filter` 元素不能叠 opacity 入场动画（Chromium 下整层不绘制），所以动画只改 transform

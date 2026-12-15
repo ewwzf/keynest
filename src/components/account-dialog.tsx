@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ACCOUNT_STATUS, CATEGORIES, FIELD_TEMPLATES, categoryLabel, statusLabel, type AccountStatus, type CategoryId } from "@/lib/catalog";
 import type { AccountDetail } from "@/lib/types";
 
+import { BrandLogo } from "./brand-logo";
 import { Icon } from "./icons";
 
 type DraftField = { key: string; label: string; value: string; isSecret: boolean };
@@ -266,7 +267,10 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
       <div className="overlay" onClick={onClose} />
       <form className="modal-card" onSubmit={submit}>
         <div className="modal-head">
-          <div className="modal-title">{editing ? "编辑账号" : "新建账号"}</div>
+          <div className="modal-head-main">
+            <BrandLogo title={title || "·"} url={url} username={username} category={category} />
+            <div className="modal-title">{editing ? "编辑账号" : "新建账号"}</div>
+          </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <Icon name="x" size={15} />
           </button>
