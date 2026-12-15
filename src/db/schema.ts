@@ -1,0 +1,154 @@
+import { relations } from "drizzle-orm";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid
+} from "drizzle-orm/pg-core";
+
+// 所有时间列都用 timestamptz：这台机器和将来的容器可能不在同一个时区，裸 timestamp 迟早出事。
+
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    // TOTP 密钥按字段加密存，不落明文。MVP 先留列，登录流程后续接。
+    totpSecretCipher: text("totp_secret_cipher"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true })
+  },
+  (table) => [uniqueIndex("users_email_key").on(table.email)]
+);
+
+export const projects = pgTable(
+  "projects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("projects_owner_idx").on(table.ownerId)]
+);
+
+// 账号主体。值不在这一行上：密文全部落在 account_fields。
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    // ai | email | cloud | social | dev | payment | server | other
+    category: text("category").notNull().default("other"),
+    username: text("username"),
+    url: text("url"),
+    notes: text("notes"),
+    tags: text("tags").array().notNull().default([]),
+    // active | expiring | expired | disabled
+    status: text("status").notNull().default("active"),
+    favorite: boolean("favorite").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true })
+  },
+  (table) => [
+    index("accounts_project_idx").on(table.projectId),
+    index("accounts_category_idx").on(table.category),
+    // 列表默认按「未删除」过滤，部分索引让这个条件走索引
+    index("accounts_alive_idx").on(table.projectId, table.updatedAt)
+  ]
+);
+
+// 一条账号下的一个字段。valueCipher 是 base64（[1B 版本][12B iv][16B tag][密文]）。
+export const accountFields = pgTable(
+  "account_fields",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    label: text("label"),
+    valueCipher: text("value_cipher").notNull(),
+    isSecret: boolean("is_secret").notNull().default(true),
+    keyVersion: integer("key_version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("account_fields_account_key").on(table.accountId, table.key),
+    index("account_fields_account_idx").on(table.accountId)
+  ]
+);
+
+// 账号级快照：每次更新写一整份加密快照，用于回溯「上周这个密码是什么」。
+export const accountVersions = pgTable(
+  "account_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    snapshotCipher: text("snapshot_cipher").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [uniqueIndex("account_versions_account_version").on(table.accountId, table.version)]
+);
+
+// 审计：谁、什么时候、看了哪个账号的哪个字段。reveal 是唯一出口，必须留痕。
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
+    fieldKey: text("field_key"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    metadata: jsonb("metadata"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index("audit_events_created_idx").on(table.createdAt),
+    index("audit_events_account_idx").on(table.accountId)
+  ]
+);
+
+export const usersRelations = relations(users, ({ many }) => ({
+  projects: many(projects)
+}));
+
+export const projectsRelations = relations(projects, ({ one, many }) => ({
+  owner: one(users, { fields: [projects.ownerId], references: [users.id] }),
+  accounts: many(accounts)
+}));
+
+export const accountsRelations = relations(accounts, ({ one, many }) => ({
+  project: one(projects, { fields: [accounts.projectId], references: [projects.id] }),
+  fields: many(accountFields),
+  versions: many(accountVersions)
+}));
+
+export const accountFieldsRelations = relations(accountFields, ({ one }) => ({
+  account: one(accounts, { fields: [accountFields.accountId], references: [accounts.id] })
+}));
+
+export type User = typeof users.$inferSelect;
+export type Project = typeof projects.$inferSelect;
+export type Account = typeof accounts.$inferSelect;
+export type AccountField = typeof accountFields.$inferSelect;
+export type AuditEvent = typeof auditEvents.$inferSelect;

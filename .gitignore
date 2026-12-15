@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+*.log
+.DS_Store
+next-env.d.ts
+drizzle/meta/_journal.json.bak
+*.tsbuildinfo

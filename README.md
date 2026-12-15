@@ -1,0 +1,109 @@
+# Keynest
+
+个人自用的账号与密钥保险箱。管 AI 账号、邮箱、云服务、支付、服务器和各类 token——**值在写入前就加密**，明文只有一条出口，且每次查阅都留审计。
+
+## 为什么不用现成的
+
+试过基于 Infisical 的 MIT 核心二次开发，结论是"拆楼成本"远大于自建：698 条迁移里有 32 条依赖链断在企业版代码上，188 个文件引用同一个 EE 审计类型目录。这个仓库只做一件事——账号管理——所以核心很小、每一行都能解释。
+
+## 技术栈
+
+| 层 | 选择 | 理由 |
+| --- | --- | --- |
+| 框架 | Next.js 16（App Router，全栈） | 前后端同一个仓库，路由即 API |
+| 数据库 | PostgreSQL 17 + Drizzle ORM | 类型安全，迁移是纯 SQL 文件 |
+| 加密 | Node `crypto`（AES-256-GCM + HKDF） | 不引第三方加密库，减少供应链面 |
+| 认证 | 自签 JWT（jose）+ argon2id 口令哈希 | 单人使用，不需要 OAuth/SSO 那套 |
+| 样式 | 手写 CSS | 不引 Tailwind，少一层构建 |
+
+## 安全模型
+
+**字段级加密。** 每个字段独立加密，格式 `[1B 版本][12B IV][16B GCM tag][密文]`。密钥由主密钥经 HKDF 派生，`info = account:<accountId>`，所以：
+
+- AAD 绑定 `accountId:fieldKey:v1`，把 B 账号的密文挪到 A 账号下会解密失败
+- 单条密文泄露不影响其它账号
+- 首字节是版本位，换算法或轮换主密钥时按版本分支，不用猜
+
+**明文出口只有一个。** `POST /api/accounts/:id/reveal` 固定顺序：鉴权 → 校验归属 → 解密 → 写审计。审计写不进去就不返回明文（fail closed）。
+
+**列表页永远不碰密文。** 列表只查元数据（标题、分类、标签、字段名），密文留在 `account_fields` 里，只有 reveal 才读。
+
+**软删除。** `deleted_at` 而不是物理删除，误删能从库里捞回来，审计记录也仍然指得到。
+
+## 数据模型
+
+```
+users ──< projects ──< accounts ──< account_fields
+                          │
+                          ├──< account_versions   (加密快照，版本回溯)
+                          └──< audit_events       (谁看了哪个字段)
+```
+
+- `accounts` 行上**没有任何密文**，只有标题、分类、标签这类可搜索元数据
+- `account_fields` 是密文的家，`(account_id, key)` 唯一
+- `account_versions` 每次更新写一整份加密快照，`(account_id, version)` 唯一
+
+## 本地启动
+
+前置：Node ≥ 22、PostgreSQL 14+。
+
+```bash
+npm install
+cp .env.example .env.local      # 填 DATABASE_URL / MASTER_KEY / SESSION_SECRET
+npm run db:push                 # 或 drizzle-kit generate && drizzle-kit migrate
+npm run db:seed                 # 可选：8 条演示数据
+npm run dev                     # http://localhost:3000
+```
+
+生成密钥：
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"   # MASTER_KEY
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"   # SESSION_SECRET
+```
+
+演示账号：`you@local / keynest123`（`npm run db:seed` 创建，务必改掉）。
+
+## 目录
+
+```
+src/
+  app/
+    api/
+      accounts/          # 列表、详情、reveal
+      auth/              # 登录、登出
+      audit/             # 审计查询
+    accounts/            # 主界面（服务端守卫）
+    login/
+  components/            # 客户端交互：列表、抽屉、编辑弹窗
+  lib/
+    crypto.ts            # 加密原语，无业务依赖
+    db.ts  schema.ts     # Drizzle
+    auth.ts session.ts   # 会话
+    catalog.ts           # 分类与字段模板
+scripts/seed.ts
+drizzle/                 # 生成的 SQL 迁移
+```
+
+## 已验证
+
+- `npm run build` 通过
+- 8 条种子数据入库，字段全部为密文（可直接 `select value_cipher from account_fields` 查看）
+- reveal 后 `audit_events` 出现对应记录
+
+## 还没做
+
+按优先级：
+
+1. **TOTP 生成器**——`users.totp_secret_cipher` 列已预留，登录二次验证未接
+2. **版本回溯界面**——表和写入逻辑都在，缺一个"查看历史版本"的抽屉
+3. **导入**——CSV / 1Password 1PUX / Chrome 密码导出
+4. **导出与备份**——加密备份包 + 恢复脚本
+5. **主密钥轮换**——版本位留好了，缺"用新主密钥重加密全库"的迁移命令
+6. **多空间**——表结构支持，UI 只有一个默认空间
+7. **搜索增强**——目前是标题/账号/标签的 ILIKE，量大了要上 pg_trgm 或全文索引
+8. **限流持久化**——登录限流现在是进程内 Map，多实例要换 Redis
+
+## 不做什么
+
+不做 SSO、不做 PKI/证书、不做 secret sync 到 40 个第三方、不做多租户计费。这些是给企业卖钱的功能，个人用不上，加进来只会把上面那份"还没做"的清单拖得更长。
