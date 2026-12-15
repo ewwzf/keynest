@@ -1,11 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { CATEGORIES, categoryAccent, categoryLabel, statusLabel, type AccountStatus } from "@/lib/catalog";
 import type { AccountDetail, AccountSnapshot, VersionSummary } from "@/lib/types";
 
 import { AccountDialog } from "./account-dialog";
+import { Icon } from "./icons";
+
+const statusTone = (status: string): string => {
+  if (status === "expiring") return "warn";
+  if (status === "expired") return "danger";
+  if (status === "disabled") return "off";
+  return "on";
+};
 
 type Props = {
   accountId: string;
@@ -27,6 +35,21 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
   >(null);
   const [versionBusy, setVersionBusy] = useState(false);
   const [snapRevealed, setSnapRevealed] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copiedTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+    },
+    []
+  );
+
+  const flashCopied = (key: string) => {
+    setCopiedKey(key);
+    if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1600);
+  };
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/accounts/${accountId}`);
@@ -88,7 +111,18 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
       value = data.values[key] ?? "";
     }
     await navigator.clipboard.writeText(value);
+    flashCopied(key);
     notify("已复制到剪贴板");
+  };
+
+  const copyPlain = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      flashCopied(key);
+      notify(key === "username" ? "已复制账号" : "已复制");
+    } catch {
+      notify("复制失败");
+    }
   };
 
   const remove = async () => {
@@ -180,15 +214,30 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
             <div className="card-title" style={{ fontSize: 16 }}>
               {detail?.title ?? "加载中…"}
             </div>
-            <div className="muted" style={{ fontSize: 12 }}>
-              {detail ? `${categoryLabel(detail.category)} · ${statusLabel[detail.status as AccountStatus] ?? detail.status}` : ""}
+            <div className="drawer-sub">
+              {detail ? (
+                <>
+                  <span>{categoryLabel(detail.category)}</span>
+                  <span className={`status-pill ${statusTone(detail.status)}`}>
+                    {statusLabel[detail.status as AccountStatus] ?? detail.status}
+                  </span>
+                </>
+              ) : null}
             </div>
           </div>
-          <button className="icon-btn" onClick={toggleFavorite} title="收藏">
-            <span className={detail?.favorite ? "star" : "dim"}>★</span>
+          <button
+            className="icon-btn"
+            onClick={toggleFavorite}
+            title={detail?.favorite ? "取消收藏" : "收藏"}
+            aria-label={detail?.favorite ? "取消收藏" : "收藏"}
+            aria-pressed={detail?.favorite ?? false}
+          >
+            <span className={detail?.favorite ? "star" : "dim"}>
+              <Icon name="star" size={15} filled={detail?.favorite ?? false} />
+            </span>
           </button>
-          <button className="icon-btn" onClick={onClose} title="关闭">
-            ✕
+          <button className="icon-btn" onClick={onClose} title="关闭" aria-label="关闭">
+            <Icon name="x" size={15} />
           </button>
         </div>
 
@@ -203,6 +252,15 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
                   <div className="field-label">用户名 / 邮箱</div>
                   <div className="field-value">{detail.username ?? "—"}</div>
                 </div>
+                {detail.username ? (
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => void copyPlain("username", detail.username ?? "")}
+                  >
+                    <Icon name={copiedKey === "username" ? "check" : "copy"} size={13} />
+                    {copiedKey === "username" ? "已复制" : "复制"}
+                  </button>
+                ) : null}
               </div>
               {detail.url ? (
                 <div className="field-row">
@@ -214,6 +272,16 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
                       </a>
                     </div>
                   </div>
+                  <a
+                    className="icon-btn"
+                    href={detail.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="在新标签页打开"
+                    aria-label="在新标签页打开网址"
+                  >
+                    <Icon name="external" size={14} />
+                  </a>
                 </div>
               ) : null}
 
@@ -240,8 +308,13 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
                     >
                       {busyKey === field.key ? "…" : isOpen ? "隐藏" : "显示"}
                     </button>
-                    <button className="btn btn-sm btn-ghost" onClick={() => void copy(field.key)}>
-                      复制
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      data-copied={copiedKey === field.key}
+                      onClick={() => void copy(field.key)}
+                    >
+                      <Icon name={copiedKey === field.key ? "check" : "copy"} size={13} />
+                      {copiedKey === field.key ? "已复制" : "复制"}
                     </button>
                   </div>
                 );
@@ -378,9 +451,11 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
 
         <div className="drawer-foot">
           <button className="btn btn-danger" onClick={remove}>
+            <Icon name="trash" size={14} />
             删除
           </button>
           <button className="btn" onClick={() => setEditing(true)} disabled={!detail}>
+            <Icon name="edit" size={14} />
             编辑
           </button>
           <button className="btn btn-primary" onClick={onClose}>

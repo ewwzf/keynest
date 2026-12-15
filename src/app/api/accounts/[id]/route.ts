@@ -63,6 +63,19 @@ export const PATCH = async (request: Request, context: RouteContext) => {
 
   const payload = parsed.data;
 
+  // 只改收藏：不动 updatedAt、不重写字段、不生成版本快照——收藏是浏览行为，不该把版本历史刷满
+  const onlyFavorite = payload.favorite !== undefined && Object.keys(payload).every((key) => key === "favorite");
+  if (onlyFavorite) {
+    await db.update(accounts).set({ favorite: payload.favorite }).where(eq(accounts.id, account.id));
+    await recordAudit({
+      actorId: userId,
+      action: "account.favorite",
+      accountId: account.id,
+      metadata: { favorite: payload.favorite }
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   await db.transaction(async (tx) => {
     await tx
       .update(accounts)

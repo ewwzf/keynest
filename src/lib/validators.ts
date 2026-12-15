@@ -22,21 +22,27 @@ export const accountFieldSchema = z.object({
   isSecret: z.boolean().default(true)
 });
 
-export const createAccountSchema = z.object({
+// 基础形状里不放 default：否则 partial() 之后缺省的键仍会被填成默认值（例如只改收藏时把 tags 清空、status 重置成 active）
+const accountBaseSchema = z.object({
   title: z.string().min(1, "标题必填").max(120),
   category: z.string().min(1).max(32),
   username: z.string().max(200).nullish(),
   url: z.string().max(500).nullish(),
   notes: z.string().max(8000).nullish(),
+  tags: z.array(z.string().min(1).max(32)).max(20),
+  status: z.enum(ACCOUNT_STATUS),
+  favorite: z.boolean(),
+  fields: z.array(accountFieldSchema).max(50)
+});
+
+export const createAccountSchema = accountBaseSchema.extend({
   tags: z.array(z.string().min(1).max(32)).max(20).default([]),
   status: z.enum(ACCOUNT_STATUS).default("active"),
   favorite: z.boolean().default(false),
   fields: z.array(accountFieldSchema).max(50).default([])
 });
 
-export const updateAccountSchema = createAccountSchema.partial().extend({
-  fields: z.array(accountFieldSchema).max(50).optional()
-});
+export const updateAccountSchema = accountBaseSchema.partial();
 
 export const revealSchema = z.object({
   keys: z.array(z.string().min(1)).min(1).max(20)
@@ -81,16 +87,22 @@ const proxyBaseSchema = {
     .int("端口必须是整数")
     .min(1, "端口范围 1–65535")
     .max(65535, "端口范围 1–65535"),
-  protocol: z.enum(["socks5", "http", "https"]).default("socks5"),
+  protocol: z.enum(["socks5", "http", "https"]),
   username: z.string().trim().max(120).nullish(),
   // 密码只在写接口出现；读接口永远不返回，明文走 reveal
   password: z.string().max(500).nullish(),
-  status: z.enum(["active", "standby", "disabled"]).default("active"),
+  status: z.enum(["active", "standby", "disabled"]),
   // 前端传 YYYY-MM-DD，这里统一解析成 Date | null
   expiresAt: z.string().trim().max(40).nullish(),
   note: z.string().max(2000).nullish(),
-  tags: z.array(z.string().trim().min(1).max(32)).max(20).default([])
+  tags: z.array(z.string().trim().min(1).max(32)).max(20)
 };
 
-export const createProxySchema = z.object(proxyBaseSchema);
+// 同样：default 只放在 create 上，update 缺省的键保持 undefined，不把未提交的字段改回默认值
+export const createProxySchema = z.object({
+  ...proxyBaseSchema,
+  protocol: z.enum(["socks5", "http", "https"]).default("socks5"),
+  status: z.enum(["active", "standby", "disabled"]).default("active"),
+  tags: z.array(z.string().trim().min(1).max(32)).max(20).default([])
+});
 export const updateProxySchema = z.object(proxyBaseSchema).partial();

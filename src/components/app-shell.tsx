@@ -78,6 +78,12 @@ export function AppShell({
           </div>
         </div>
 
+        <Link href="/accounts?new=1" className="side-new" title="新建账号（快捷键 N）">
+          <Icon name="plus" size={14} />
+          <span>新建账号</span>
+          <span className="kbd">N</span>
+        </Link>
+
         <nav className="side-scroll" aria-label="主导航">
           <div className="side-label">保险箱</div>
           <Link className="side-item" data-active={isAllAccounts} href="/accounts">
