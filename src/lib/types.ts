@@ -14,6 +14,15 @@ export type AccountListItem = {
   fields: FieldMeta[];
 };
 
+// 侧边栏与概览条用的全局计数：不受当前搜索/筛选影响
+export type AccountCounts = {
+  all: number;
+  favorite: number;
+  byCategory: Record<string, number>;
+  tags: { tag: string; count: number }[];
+  fields: { total: number; secret: number };
+};
+
 export type AccountDetail = {
   id: string;
   title: string;
