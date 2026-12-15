@@ -142,12 +142,13 @@ export default function SettingsPage() {
         <Link href="/accounts" className="btn btn-ghost btn-sm">
           ← 返回保险箱
         </Link>
-        <span className="dim" style={{ fontSize: 12 }}>
+        <span className="dim mono" style={{ fontSize: 11.5 }}>
           {status?.email ?? ""}
         </span>
       </div>
 
-      <h1 className="settings-title">设置</h1>
+      <div className="eyebrow">Keynest Vault · Security</div>
+      <h1 className="settings-title">设置与安全</h1>
       <p className="settings-sub">登录安全与账号行为。所有改动都会写审计。</p>
 
       {notice ? <div className="toast-inline">{notice}</div> : null}

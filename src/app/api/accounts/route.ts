@@ -7,6 +7,7 @@ import { requireUser, UnauthorizedError } from "@/lib/auth";
 import { encryptSnapshot, encryptValue } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { ensureDefaultProject } from "@/lib/projects";
+import type { AccountCounts } from "@/lib/types";
 import { createAccountSchema } from "@/lib/validators";
 
 const unauthorized = () => NextResponse.json({ error: "未登录" }, { status: 401 });
@@ -46,12 +47,26 @@ export const GET = async (request: Request) => {
     if (search) conditions.push(search);
   }
 
-  const rows = await db
-    .select()
-    .from(accounts)
-    .where(and(...conditions))
-    .orderBy(desc(accounts.favorite), desc(accounts.updatedAt))
-    .limit(200);
+  const scope = and(eq(accounts.projectId, projectId), isNull(accounts.deletedAt));
+
+  // 列表、全局计数（侧边栏/概览条）、字段统计互不依赖，一起发
+  const [rows, facetRows, fieldStatRows] = await Promise.all([
+    db
+      .select()
+      .from(accounts)
+      .where(and(...conditions))
+      .orderBy(desc(accounts.favorite), desc(accounts.updatedAt))
+      .limit(200),
+    db.select({ category: accounts.category, favorite: accounts.favorite, tags: accounts.tags }).from(accounts).where(scope),
+    db
+      .select({
+        total: sql<number>`count(*)::int`,
+        secret: sql<number>`count(*) filter (where ${accountFields.isSecret})::int`
+      })
+      .from(accountFields)
+      .innerJoin(accounts, eq(accounts.id, accountFields.accountId))
+      .where(scope)
+  ]);
 
   const ids = rows.map((row) => row.id);
   const fields = ids.length
@@ -73,7 +88,31 @@ export const GET = async (request: Request) => {
     byAccount.set(field.accountId, list);
   }
 
+  const byCategory: Record<string, number> = {};
+  const tagCounts = new Map<string, number>();
+  let favoriteCount = 0;
+  for (const item of facetRows) {
+    if (item.favorite) favoriteCount += 1;
+    byCategory[item.category] = (byCategory[item.category] ?? 0) + 1;
+    for (const tag of item.tags) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+  }
+
+  const counts: AccountCounts = {
+    all: facetRows.length,
+    favorite: favoriteCount,
+    byCategory,
+    tags: [...tagCounts.entries()]
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "zh-CN"))
+      .slice(0, 12),
+    fields: {
+      total: fieldStatRows[0]?.total ?? 0,
+      secret: fieldStatRows[0]?.secret ?? 0
+    }
+  };
+
   return NextResponse.json({
+    counts,
     accounts: rows.map((row) => ({
       id: row.id,
       title: row.title,

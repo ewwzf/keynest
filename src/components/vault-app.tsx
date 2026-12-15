@@ -5,10 +5,21 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { CATEGORIES, categoryAccent, categoryLabel } from "@/lib/catalog";
-import type { AccountListItem, AuditRow } from "@/lib/types";
+import type { AccountCounts, AccountListItem, AuditRow } from "@/lib/types";
 
 import { AccountDrawer } from "./account-drawer";
 import { AccountDialog } from "./account-dialog";
+import { Icon } from "./icons";
+
+const EMPTY_COUNTS: AccountCounts = {
+  all: 0,
+  favorite: 0,
+  byCategory: {},
+  tags: [],
+  fields: { total: 0, secret: 0 }
+};
+
+type SortKey = "recent" | "name" | "fields";
 
 const relativeTime = (iso: string): string => {
   const then = new Date(iso).getTime();
@@ -26,6 +37,7 @@ const relativeTime = (iso: string): string => {
 export function VaultApp({ email }: { email: string }) {
   const router = useRouter();
   const [rows, setRows] = useState<AccountListItem[]>([]);
+  const [counts, setCounts] = useState<AccountCounts>(EMPTY_COUNTS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,6 +45,8 @@ export function VaultApp({ email }: { email: string }) {
   const [debounced, setDebounced] = useState("");
   const [category, setCategory] = useState("all");
   const [favoriteOnly, setFavoriteOnly] = useState(false);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [sort, setSort] = useState<SortKey>("recent");
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -59,31 +73,44 @@ export function VaultApp({ email }: { email: string }) {
       if (debounced) params.set("q", debounced);
       if (category !== "all") params.set("category", category);
       if (favoriteOnly) params.set("favorite", "1");
+      if (tagFilter) params.set("tag", tagFilter);
       const response = await fetch(`/api/accounts?${params.toString()}`);
       if (response.status === 401) {
         router.replace("/login");
         return;
       }
       if (!response.ok) throw new Error("加载失败");
-      const data = (await response.json()) as { accounts: AccountListItem[] };
+      const data = (await response.json()) as { accounts: AccountListItem[]; counts?: AccountCounts };
       setRows(data.accounts);
+      if (data.counts) setCounts(data.counts);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "加载失败");
     } finally {
       setLoading(false);
     }
-  }, [category, debounced, favoriteOnly, router]);
+  }, [category, debounced, favoriteOnly, router, tagFilter]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // ⌘K / Ctrl+K 聚焦搜索，Esc 关闭浮层——这两个快捷键是肌肉记忆，缺了会觉得卡
+  // ⌘K / Ctrl+K 聚焦搜索，非输入态按 / 也能搜；Esc 关闭浮层
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        Boolean(target) &&
+        (target!.tagName === "INPUT" || target!.tagName === "TEXTAREA" || target!.tagName === "SELECT" || target!.isContentEditable);
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (event.key === "/" && !typing && !dialogOpen && !selectedId && !activityOpen) {
+        event.preventDefault();
+        searchRef.current?.focus();
+        return;
       }
       if (event.key === "Escape") {
         setSelectedId(null);
@@ -93,153 +120,358 @@ export function VaultApp({ email }: { email: string }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [activityOpen, dialogOpen, selectedId]);
 
   const logout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     router.replace("/login");
   };
 
-  const total = useMemo(() => rows.length, [rows]);
+  const viewAll = () => {
+    setFavoriteOnly(false);
+    setCategory("all");
+  };
+  const viewFavorites = () => {
+    setFavoriteOnly(true);
+    setCategory("all");
+  };
+  const viewCategory = (id: string) => {
+    setFavoriteOnly(false);
+    setCategory(id);
+  };
+  const clearFilters = () => {
+    setCategory("all");
+    setFavoriteOnly(false);
+    setTagFilter(null);
+    setQuery("");
+    setDebounced("");
+  };
+
+  const isAll = !favoriteOnly && category === "all";
+  const activeCategory = category !== "all" ? CATEGORIES.find((item) => item.id === category) ?? null : null;
+  const title = favoriteOnly ? "收藏" : activeCategory ? activeCategory.label : "全部账号";
+  const crumb = favoriteOnly ? "Favorites" : activeCategory ? activeCategory.id.toUpperCase() : "Overview";
+  const subtitle = favoriteOnly
+    ? "置顶的常用账号。点开卡片详情，点 ★ 可随时加入或移出收藏。"
+    : activeCategory
+      ? `${activeCategory.label}分类下的账号与密钥字段，全部加密存储。`
+      : "所有账号与密钥的私人保险箱。明文只在点开显示的那一刻解密，每次查看都会留下审计记录。";
+
+  const sortedRows = useMemo(() => {
+    const list = [...rows];
+    const favDiff = (a: AccountListItem, b: AccountListItem) => Number(b.favorite) - Number(a.favorite);
+    if (sort === "name") {
+      list.sort((a, b) => favDiff(a, b) || a.title.localeCompare(b.title, "zh-CN"));
+    } else if (sort === "fields") {
+      list.sort(
+        (a, b) => favDiff(a, b) || b.fields.length - a.fields.length || a.title.localeCompare(b.title, "zh-CN")
+      );
+    } else {
+      list.sort((a, b) => favDiff(a, b) || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    }
+    return list;
+  }, [rows, sort]);
+
+  const categoryKinds = useMemo(
+    () => Object.values(counts.byCategory).filter((value) => value > 0).length,
+    [counts.byCategory]
+  );
+
+  const viewParts = [favoriteOnly ? "收藏" : activeCategory ? activeCategory.label : "全部账号"];
+  if (tagFilter) viewParts.push(`#${tagFilter}`);
+  if (debounced) viewParts.push(`“${debounced}”`);
+  const viewSummary = viewParts.join(" · ");
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
+    <div className="app">
+      <aside className="side">
+        <div className="side-brand">
           <span className="brand-mark">K</span>
           <div>
             <div className="brand-name">Keynest</div>
-            <div className="brand-sub">vault</div>
+            <div className="brand-sub">Private Vault</div>
           </div>
         </div>
 
-        <div className="search">
-          <span className="dim">⌕</span>
-          <input
-            ref={searchRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索标题、账号、标签…"
-            spellCheck={false}
-          />
-          <span className="kbd">⌘K</span>
-        </div>
-
-        <button className="btn" onClick={() => setActivityOpen(true)}>
-          审计
-        </button>
-        <button className="btn btn-primary" onClick={() => setDialogOpen(true)}>
-          + 新建
-        </button>
-        <Link href="/settings" className="icon-btn" title="设置">
-          ⚙
-        </Link>
-        <button className="icon-btn" title={email} onClick={logout}>
-          ⎋
-        </button>
-      </header>
-
-      <div className="filters">
-        <button className="chip" data-active={category === "all"} onClick={() => setCategory("all")}>
-          全部
-        </button>
-        {CATEGORIES.map((item) => (
-          <button
-            key={item.id}
-            className="chip"
-            data-active={category === item.id}
-            onClick={() => setCategory(item.id)}
-          >
-            <span className="chip-dot" style={{ background: item.accent }} />
-            {item.label}
+        <nav className="side-scroll" aria-label="保险箱导航">
+          <div className="side-label">保险箱</div>
+          <button className="side-item" data-active={isAll} onClick={viewAll}>
+            <span className="side-ico">
+              <Icon name="grid" />
+            </span>
+            <span className="side-name">全部账号</span>
+            <span className="side-count">{counts.all}</span>
           </button>
-        ))}
-        <button className="chip" data-active={favoriteOnly} onClick={() => setFavoriteOnly((value) => !value)}>
-          ★ 收藏
-        </button>
-        <span className="count">{loading ? "加载中…" : `${total} 条`}</span>
-      </div>
+          <button className="side-item" data-active={favoriteOnly} onClick={viewFavorites}>
+            <span className="side-ico">
+              <Icon name="star" filled={favoriteOnly} />
+            </span>
+            <span className="side-name">收藏</span>
+            <span className="side-count">{counts.favorite}</span>
+          </button>
+          <button className="side-item" onClick={() => setActivityOpen(true)}>
+            <span className="side-ico">
+              <Icon name="clock" />
+            </span>
+            <span className="side-name">审计记录</span>
+          </button>
 
-      {error ? (
-        <div className="empty">
-          <strong>{error}</strong>
-          <span>检查后端与数据库连接后重试</span>
+          <div className="side-label">分类</div>
+          {CATEGORIES.map((item) => {
+            const amount = counts.byCategory[item.id] ?? 0;
+            return (
+              <button
+                key={item.id}
+                className="side-item"
+                data-active={!favoriteOnly && category === item.id}
+                onClick={() => viewCategory(item.id)}
+              >
+                <span className="side-ico">
+                  <span className="side-dot" style={{ color: item.accent }} />
+                </span>
+                <span className="side-name">{item.label}</span>
+                <span className="side-count" data-zero={amount === 0}>
+                  {amount}
+                </span>
+              </button>
+            );
+          })}
+
+          {counts.tags.length > 0 ? (
+            <>
+              <div className="side-label">标签</div>
+              <div className="side-tags">
+                {counts.tags.map((item) => (
+                  <button
+                    key={item.tag}
+                    className="side-tag"
+                    data-active={tagFilter === item.tag}
+                    onClick={() => setTagFilter(tagFilter === item.tag ? null : item.tag)}
+                    title={`按标签筛选：${item.tag}`}
+                  >
+                    {item.tag}
+                    <span>{item.count}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </nav>
+
+        <div className="side-foot">
+          <Link href="/settings" className="side-item">
+            <span className="side-ico">
+              <Icon name="sliders" />
+            </span>
+            <span className="side-name">设置与安全</span>
+          </Link>
+          <div className="side-user">
+            <span className="side-user-dot" />
+            <span className="side-user-email" title={email}>
+              {email}
+            </span>
+            <button className="icon-btn" title="退出登录" onClick={() => void logout()}>
+              <Icon name="logout" size={15} />
+            </button>
+          </div>
+          <div className="side-note">
+            <Icon name="lock" size={12} />
+            AES-256-GCM 字段级加密
+          </div>
         </div>
-      ) : null}
+      </aside>
 
-      <div className="grid">
-        {loading && rows.length === 0
-          ? Array.from({ length: 6 }).map((_, index) => <div className="skeleton" key={index} />)
-          : null}
+      <main className="main">
+        <header className="page-head">
+          <div className="page-head-copy">
+            <div className="eyebrow">Keynest Vault · {crumb}</div>
+            <h1 className="page-title">{title}</h1>
+            <p className="page-sub">{subtitle}</p>
+          </div>
+          <div className="page-head-actions">
+            <button className="btn btn-primary btn-lg" onClick={() => setDialogOpen(true)}>
+              <Icon name="plus" size={15} />
+              新建账号
+            </button>
+          </div>
+        </header>
 
-        {!loading && rows.length === 0 && !error ? (
+        <section className="stats" aria-label="保险箱概览">
+          <div className="stat" style={{ "--stat-dot": "#6e8bff" } as CSSProperties}>
+            <span className="stat-label">账号总数</span>
+            <span className="stat-value">{counts.all}</span>
+            <span className="stat-sub">覆盖 {categoryKinds} 个分类</span>
+          </div>
+          <div className="stat" style={{ "--stat-dot": "#5fd0b6" } as CSSProperties}>
+            <span className="stat-label">密钥字段</span>
+            <span className="stat-value">{counts.fields.total}</span>
+            <span className="stat-sub">{counts.fields.secret} 个敏感字段默认掩码</span>
+          </div>
+          <div className="stat" style={{ "--stat-dot": "#ffc978" } as CSSProperties}>
+            <span className="stat-label">当前视图</span>
+            <span className="stat-value">{loading && rows.length === 0 ? "…" : sortedRows.length}</span>
+            <span className="stat-sub" title={viewSummary}>
+              {viewSummary}
+            </span>
+          </div>
+        </section>
+
+        <div className="toolbar">
+          <div className="search">
+            <Icon name="search" size={15} className="search-ico" />
+            <input
+              ref={searchRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索标题、账号、标签…"
+              spellCheck={false}
+              aria-label="搜索账号"
+            />
+            {query ? (
+              <button
+                className="search-clear"
+                title="清空搜索"
+                onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            ) : (
+              <span className="kbd">⌘K</span>
+            )}
+          </div>
+
+          {tagFilter ? (
+            <button className="filter-chip" onClick={() => setTagFilter(null)} title="清除标签筛选">
+              <Icon name="tag" size={12} />
+              {tagFilter}
+              <Icon name="x" size={11} />
+            </button>
+          ) : null}
+
+          <label className="sort">
+            <span className="sort-label">排序</span>
+            <select
+              className="select select-sm"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as SortKey)}
+              aria-label="排序方式"
+            >
+              <option value="recent">最近更新</option>
+              <option value="name">名称 A–Z</option>
+              <option value="fields">字段最多</option>
+            </select>
+          </label>
+        </div>
+
+        {error ? (
           <div className="empty">
-            <strong>这里还是空的</strong>
-            <span>从「+ 新建」开始，先放一个 OpenAI 的 API Key 试试。</span>
+            <strong>{error}</strong>
+            <span>检查后端与数据库连接后重试</span>
           </div>
         ) : null}
 
-        {rows.map((row, index) => (
-          <button
-            key={row.id}
-            className="card"
-            style={{ "--accent-line": categoryAccent(row.category), "--i": index } as CSSProperties}
-            onPointerMove={(event) => {
-              // 让卡片高光跟随指针；只写 CSS 变量，不触发 React 重渲染
-              const rect = event.currentTarget.getBoundingClientRect();
-              event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-              event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
-            }}
-            onClick={() => setSelectedId(row.id)}
-          >
-            <div className="card-head">
-              <span
-                className="avatar"
-                style={{ "--avatar-bg": `${categoryAccent(row.category)}cc` } as CSSProperties}
-              >
-                {row.title.slice(0, 1).toUpperCase()}
-              </span>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="card-title">
-                  {row.title} {row.favorite ? <span className="star">★</span> : null}
-                </div>
-                <div className="card-sub">{row.username ?? row.url ?? "未填写账号"}</div>
+        <div className="grid">
+          {loading && rows.length === 0
+            ? Array.from({ length: 8 }).map((_, index) => <div className="skeleton" key={index} />)
+            : null}
+
+          {!loading && sortedRows.length === 0 && !error ? (
+            counts.all === 0 ? (
+              <div className="empty">
+                <strong>这里还是空的</strong>
+                <span>从「新建账号」开始，先放一个 OpenAI 的 API Key 试试。</span>
               </div>
-            </div>
+            ) : (
+              <div className="empty">
+                <strong>没有匹配的账号</strong>
+                <span>换个关键词，或者清除当前的筛选条件。</span>
+                <button className="btn btn-sm" onClick={clearFilters}>
+                  清除筛选
+                </button>
+              </div>
+            )
+          ) : null}
 
-            <div className="card-meta">
-              <span>{categoryLabel(row.category)}</span>
-              <span className="dot" />
-              <span>{row.fields.length} 个字段</span>
-              <span className="dot" />
-              <span>{relativeTime(row.updatedAt)}</span>
-            </div>
+          {sortedRows.map((row, index) => {
+            const accent = categoryAccent(row.category);
+            return (
+              <button
+                key={row.id}
+                className="card"
+                style={{ "--accent-line": accent, "--i": index } as CSSProperties}
+                onPointerMove={(event) => {
+                  // 让卡片高光跟随指针；只写 CSS 变量，不触发 React 重渲染
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+                  event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
+                }}
+                onClick={() => setSelectedId(row.id)}
+              >
+                <div className="card-head">
+                  <span className="avatar" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
+                    {row.title.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="card-id">
+                    <div className="card-title">
+                      {row.title}
+                      {row.favorite ? (
+                        <span className="star" title="已收藏">
+                          <Icon name="star" size={12} filled />
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="card-sub">{row.username ?? row.url ?? "未填写账号"}</div>
+                  </div>
+                </div>
 
-            <div className="card-tags">
-              {row.tags.slice(0, 3).map((tag) => (
-                <span className="tag" key={tag}>
-                  {tag}
-                </span>
-              ))}
-            </div>
-          </button>
-        ))}
+                {row.tags.length > 0 ? (
+                  <div className="card-tags">
+                    {row.tags.slice(0, 3).map((tag) => (
+                      <span className="tag" key={tag}>
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
 
-        <button className="card card-new" style={{ "--i": rows.length } as CSSProperties} onClick={() => setDialogOpen(true)}>
-          <span className="plus">+</span>
-          <span style={{ fontWeight: 560 }}>新建账号</span>
-          <span className="dim" style={{ fontSize: 11.5 }}>
-            选分类，字段模板自动补齐
+                <div className="card-foot">
+                  <span className="card-cat">
+                    <span className="chip-dot" style={{ color: accent }} />
+                    {categoryLabel(row.category)}
+                  </span>
+                  <span className="card-meta">
+                    {row.fields.length} 字段 · {relativeTime(row.updatedAt)}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+
+          {!error && (sortedRows.length > 0 || counts.all === 0) ? (
+            <button
+              className="card card-new"
+              style={{ "--i": sortedRows.length } as CSSProperties}
+              onClick={() => setDialogOpen(true)}
+            >
+              <span className="plus">
+                <Icon name="plus" size={17} />
+              </span>
+              <span className="card-new-title">新建账号</span>
+              <span className="card-new-sub">选分类，字段模板自动补齐</span>
+            </button>
+          ) : null}
+        </div>
+
+        <footer className="vault-foot">
+          <span>
+            <b>AES-256-GCM</b> 字段级加密 · 主密钥经 HKDF 按账号派生，库里只有密文
           </span>
-        </button>
-      </div>
-
-      <footer className="vault-foot">
-        <span>
-          <b>AES-256-GCM</b> 字段级加密 · 主密钥经 HKDF 按账号派生，库里只有密文
-        </span>
-        <span className="dim">⌘K 聚焦搜索 · 点卡片看详情 · 每次显示明文都会写审计</span>
-      </footer>
+          <span className="dim">⌘K 或 / 搜索 · 点卡片看详情 · 每次显示明文都会写审计</span>
+        </footer>
+      </main>
 
       {selectedId ? (
         <AccountDrawer
@@ -319,8 +551,8 @@ function ActivityPanel({ onClose }: { onClose: () => void }) {
               谁在什么时候看了哪个字段，都在这里
             </div>
           </div>
-          <button className="icon-btn" onClick={onClose}>
-            ✕
+          <button className="icon-btn" onClick={onClose} title="关闭">
+            <Icon name="x" size={15} />
           </button>
         </div>
         <div className="drawer-body">
