@@ -25,7 +25,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Sea
   const sort: SortKey = shell.config.defaultSort;
 
   return (
-    <AppShell email={user.email} workspaceName={shell.config.workspaceName} initialCounts={shell.counts}>
+    <AppShell email={user.email} shell={shell}>
       <VaultApp
         initialCategory={category}
         initialFavorite={favorite}

@@ -26,7 +26,10 @@ export type IconName =
   | "external"
   | "database"
   | "download"
-  | "upload";
+  | "upload"
+  | "chevron"
+  | "layers"
+  | "alert";
 
 const SHAPES: Record<IconName, ReactNode> = {
   grid: (
@@ -165,6 +168,21 @@ const SHAPES: Record<IconName, ReactNode> = {
       <path d="M12 15V4.4" />
       <path d="M7.6 8.8L12 4.4l4.4 4.4" />
       <path d="M4.5 17.2v1.3A1.8 1.8 0 0 0 6.3 20.3h11.4a1.8 1.8 0 0 0 1.8-1.8v-1.3" />
+    </>
+  ),
+  chevron: <path d="M6 9.5l6 6 6-6" />,
+  layers: (
+    <>
+      <path d="M12 3.6l8.6 4.6L12 12.8 3.4 8.2z" />
+      <path d="M3.4 12.4L12 17l8.6-4.6" />
+      <path d="M3.4 16.3L12 20.9l8.6-4.6" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 4.2l8.8 15.2H3.2z" />
+      <path d="M12 10v4.2" />
+      <path d="M12 17h.01" />
     </>
   )
 };

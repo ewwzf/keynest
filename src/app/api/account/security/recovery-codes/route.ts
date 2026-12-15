@@ -56,9 +56,16 @@ export const POST = async (request: Request) => {
   const hashes = await hashRecoveryCodes(codes);
   const hadCodes = Boolean(user.totpRecoveryCodesCipher);
 
-  await db
+  // 一次性恢复码：argon2 哈希数组的 JSON，再用 AES-GCM 加密。明文只在生成那一刻出现一次。
+// 重新生成的同时把「恢复码使用提醒」的计数清零——旧恢复码已全部作废。
+await db
     .update(users)
-    .set({ totpRecoveryCodesCipher: encryptRecoveryHashes(userId, hashes) })
+    .set({
+      totpRecoveryCodesCipher: encryptRecoveryHashes(userId, hashes),
+      recoveryUsedCount: 0,
+      recoveryLastUsedAt: null,
+      recoveryAlertDismissedAt: null
+    })
     .where(eq(users.id, userId));
 
   await recordAudit({

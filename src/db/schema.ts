@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -24,6 +24,10 @@ export const users = pgTable(
     totpSecretCipher: text("totp_secret_cipher"),
     // 一次性恢复码：argon2 哈希数组的 JSON，再用 AES-GCM 加密。明文只在生成那一刻出现一次。
     totpRecoveryCodesCipher: text("totp_recovery_codes_cipher"),
+    // 恢复码使用提醒：上一轮生成以来用了几次、最后一次是什么时候、用户什么时候点过「知道了」
+    recoveryUsedCount: integer("recovery_used_count").notNull().default(0),
+    recoveryLastUsedAt: timestamp("recovery_last_used_at", { withTimezone: true }),
+    recoveryAlertDismissedAt: timestamp("recovery_alert_dismissed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true })
   },
@@ -38,7 +42,9 @@ export const projects = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [index("projects_owner_idx").on(table.ownerId)]
 );
@@ -69,7 +75,13 @@ export const accounts = pgTable(
     index("accounts_project_idx").on(table.projectId),
     index("accounts_category_idx").on(table.category),
     // 列表默认按「未删除」过滤，部分索引让这个条件走索引
-    index("accounts_alive_idx").on(table.projectId, table.updatedAt)
+    index("accounts_alive_idx").on(table.projectId, table.updatedAt),
+    // 搜索增强：pg_trgm GIN 索引让 ILIKE '%token%' 走索引
+    index("accounts_title_trgm_idx").using("gin", sql`${table.title} gin_trgm_ops`),
+    index("accounts_username_trgm_idx").using("gin", sql`${table.username} gin_trgm_ops`),
+    index("accounts_url_trgm_idx").using("gin", sql`${table.url} gin_trgm_ops`),
+    index("accounts_notes_trgm_idx").using("gin", sql`${table.notes} gin_trgm_ops`),
+    index("accounts_tags_gin_idx").using("gin", table.tags)
   ]
 );
 
@@ -177,6 +189,19 @@ export const appConfig = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [primaryKey({ columns: [table.projectId, table.key] })]
+);
+
+// 限流计数器：登录 / TOTP 的尝试次数落库，进程重启或多实例时不再归零。
+// 单条原子 upsert 维护 count 与 window_started_at，过期自动开新窗口。
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull().default(0),
+    windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("rate_limits_window_idx").on(table.windowStartedAt)]
 );
 
 export const usersRelations = relations(users, ({ many }) => ({

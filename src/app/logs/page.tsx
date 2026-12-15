@@ -12,7 +12,7 @@ export default async function LogsPage() {
   const shell = await loadShellContext(user.id);
 
   return (
-    <AppShell email={user.email} workspaceName={shell.config.workspaceName} initialCounts={shell.counts}>
+    <AppShell email={user.email} shell={shell}>
       <LogsView />
     </AppShell>
   );

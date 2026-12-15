@@ -7,25 +7,13 @@ import { users } from "@/db/schema";
 import { recordAudit, clientIp } from "@/lib/audit";
 import { sessionHoursFor } from "@/lib/config";
 import { db } from "@/lib/db";
+import { hitRateLimit } from "@/lib/rate-limit";
 import { SESSION_COOKIE, createSessionToken, createTotpChallenge, sessionCookieOptions } from "@/lib/session";
 import { loginSchema } from "@/lib/validators";
 
-// 登录限流：同一邮箱 5 次/分钟。内存态，进程重启归零——单机自用够用，
-// 将来上多实例时这里要换 Redis。
-const attempts = new Map<string, { count: number; resetAt: number }>();
+// 登录限流：同一邮箱 5 次/分钟。计数落在 PostgreSQL（rate_limits），重启或多实例不归零。
 const LIMIT = 5;
 const WINDOW_MS = 60_000;
-
-const hitLimit = (key: string): boolean => {
-  const now = Date.now();
-  const record = attempts.get(key);
-  if (!record || record.resetAt < now) {
-    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  record.count += 1;
-  return record.count > LIMIT;
-};
 
 export const POST = async (request: Request) => {
   const parsed = loginSchema.safeParse(await request.json().catch(() => null));
@@ -36,7 +24,8 @@ export const POST = async (request: Request) => {
   const { email, password } = parsed.data;
   const normalized = email.trim().toLowerCase();
 
-  if (hitLimit(normalized)) {
+  const limit = await hitRateLimit(`login:${normalized}`, LIMIT, WINDOW_MS);
+  if (!limit.allowed) {
     return NextResponse.json({ error: "尝试过于频繁，请一分钟后再试" }, { status: 429 });
   }
 

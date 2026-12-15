@@ -1,18 +1,21 @@
 import argon2 from "argon2";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { accountFields, accounts, residentialProxies, users } from "@/db/schema";
+import { users } from "@/db/schema";
 import { clientIp, recordAudit } from "@/lib/audit";
 import { requireUser, UnauthorizedError } from "@/lib/auth";
-import { MIN_BACKUP_PASSPHRASE, encryptBackup, type BackupAccount, type BackupProxy } from "@/lib/backup";
-import { getConfig } from "@/lib/config";
-import { decryptValue } from "@/lib/crypto";
+import { MIN_BACKUP_PASSPHRASE, encryptBackup } from "@/lib/backup";
+import {
+  BackupBuildError,
+  buildBackupPayload,
+  collectExportAccounts,
+  collectExportProxies
+} from "@/lib/backup-export";
 import { db } from "@/lib/db";
 import { ensureDefaultProject } from "@/lib/projects";
-import { PROXY_PASSWORD_FIELD, proxyAadId } from "@/lib/residential";
-import { buildChromeCsv, buildKeynestCsv, type ExportAccount } from "@/lib/transfer";
+import { buildChromeCsv, buildKeynestCsv } from "@/lib/transfer";
 
 const bodySchema = z.discriminatedUnion("format", [
   z.object({
@@ -62,136 +65,60 @@ export const POST = async (request: Request) => {
     }
   }
 
-  // 一次性把所有明文解出来；任何一条解不开都中止，避免导出半份备份
-  const accountRows = await db
-    .select()
-    .from(accounts)
-    .where(and(eq(accounts.projectId, projectId), isNull(accounts.deletedAt)))
-    .orderBy(desc(accounts.favorite), desc(accounts.updatedAt));
-
-  const ownedIds = accountRows.map((row) => row.id);
-  const fieldRows = ownedIds.length
-    ? await db
-        .select()
-        .from(accountFields)
-        .where(inArray(accountFields.accountId, ownedIds))
-        .orderBy(asc(accountFields.createdAt))
-    : [];
-  const fieldsByAccount = new Map<string, BackupAccount["fields"]>();
-  let fieldCount = 0;
-
-  for (const row of fieldRows) {
-    let value: string;
-    try {
-      value = decryptValue(row.valueCipher, row.accountId, row.key);
-    } catch {
-      return NextResponse.json(
-        { error: `账号「${accountRows.find((item) => item.id === row.accountId)?.title ?? ""}」的字段 ${row.key} 无法解密，已中止导出` },
-        { status: 500 }
-      );
-    }
-    const list = fieldsByAccount.get(row.accountId) ?? [];
-    list.push({ key: row.key, label: row.label, value, isSecret: row.isSecret });
-    fieldsByAccount.set(row.accountId, list);
-    fieldCount += 1;
-  }
-
-  const exportAccounts: ExportAccount[] = accountRows.map((row) => ({
-    title: row.title,
-    category: row.category,
-    status: row.status,
-    favorite: row.favorite,
-    username: row.username,
-    url: row.url,
-    notes: row.notes,
-    tags: row.tags,
-    fields: fieldsByAccount.get(row.id) ?? []
-  }));
-
   const ip = clientIp(request);
   const userAgent = request.headers.get("user-agent");
 
   if (payload.format === "csv") {
-    const content = payload.flavor === "keynest" ? buildKeynestCsv(exportAccounts) : buildChromeCsv(exportAccounts);
+    try {
+      const { exportAccounts, fieldCount } = await collectExportAccounts(projectId);
+      const content = payload.flavor === "keynest" ? buildKeynestCsv(exportAccounts) : buildChromeCsv(exportAccounts);
+      await recordAudit({
+        actorId: userId,
+        action: "backup.export",
+        ip,
+        userAgent,
+        metadata: { format: "csv", flavor: payload.flavor, accounts: exportAccounts.length, fields: fieldCount }
+      });
+      return NextResponse.json({
+        filename: `keynest-export-${stamp()}.csv`,
+        mime: "text/csv;charset=utf-8",
+        content
+      });
+    } catch (error) {
+      if (error instanceof BackupBuildError) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      throw error;
+    }
+  }
+
+  try {
+    // 一次性把所有明文解出来；任何一条解不开都中止，避免导出半份备份
+    const { payload: backupPayload, accounts, fields, proxies } = await buildBackupPayload(projectId);
+    const backup = encryptBackup(backupPayload, payload.passphrase);
+
     await recordAudit({
       actorId: userId,
       action: "backup.export",
       ip,
       userAgent,
-      metadata: { format: "csv", flavor: payload.flavor, accounts: exportAccounts.length, fields: fieldCount }
-    });
-    return NextResponse.json({
-      filename: `keynest-export-${stamp()}.csv`,
-      mime: "text/csv;charset=utf-8",
-      content
-    });
-  }
-
-  const proxyRows = await db
-    .select()
-    .from(residentialProxies)
-    .where(and(eq(residentialProxies.projectId, projectId), isNull(residentialProxies.deletedAt)))
-    .orderBy(asc(residentialProxies.createdAt));
-
-  const exportProxies: BackupProxy[] = proxyRows.map((row) => {
-    let password: string | null = null;
-    if (row.passwordCipher) {
-      try {
-        password = decryptValue(row.passwordCipher, proxyAadId(row.id), PROXY_PASSWORD_FIELD);
-      } catch {
-        password = null;
+      metadata: {
+        format: "encrypted",
+        accounts,
+        fields,
+        proxies
       }
+    });
+
+    return NextResponse.json({
+      filename: `keynest-backup-${stamp()}.knbackup`,
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify(backup, null, 2)
+    });
+  } catch (error) {
+    if (error instanceof BackupBuildError) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
-    return {
-      label: row.label,
-      provider: row.provider,
-      country: row.country,
-      city: row.city,
-      host: row.host,
-      port: row.port,
-      protocol: row.protocol,
-      username: row.username,
-      password,
-      status: row.status,
-      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-      note: row.note,
-      tags: row.tags,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString()
-    };
-  });
-
-  const config = await getConfig(projectId);
-  const backup = encryptBackup(
-    {
-      exportedAt: new Date().toISOString(),
-      workspaceName: config.workspaceName,
-      accounts: accountRows.map((row, index) => ({
-        ...exportAccounts[index],
-        createdAt: row.createdAt.toISOString(),
-        updatedAt: row.updatedAt.toISOString()
-      })),
-      proxies: exportProxies
-    },
-    payload.passphrase
-  );
-
-  await recordAudit({
-    actorId: userId,
-    action: "backup.export",
-    ip,
-    userAgent,
-    metadata: {
-      format: "encrypted",
-      accounts: exportAccounts.length,
-      fields: fieldCount,
-      proxies: exportProxies.length
-    }
-  });
-
-  return NextResponse.json({
-    filename: `keynest-backup-${stamp()}.knbackup`,
-    mime: "application/json;charset=utf-8",
-    content: JSON.stringify(backup, null, 2)
-  });
+    throw error;
+  }
 };

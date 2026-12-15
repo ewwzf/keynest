@@ -412,7 +412,7 @@ export function VaultApp({
               ref={searchRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索标题、账号、标签…"
+              placeholder="搜索标题、账号、邮箱、标签、备注…（空格分隔多个关键词）"
               spellCheck={false}
               aria-label="搜索账号"
             />
