@@ -196,7 +196,21 @@ const main = async () => {
       accountId: account.id,
       version: 1,
       snapshotCipher: encryptSnapshot(
-        { title: seed.title, category: seed.category, tags: seed.tags, fields: seed.fields },
+        {
+          title: seed.title,
+          category: seed.category,
+          username: seed.username ?? null,
+          url: seed.url ?? null,
+          notes: seed.notes ?? null,
+          tags: seed.tags,
+          status: seed.status ?? "active",
+          fields: seed.fields.map((field) => ({
+            key: field.key,
+            label: field.label ?? null,
+            value: field.value,
+            isSecret: field.isSecret ?? true
+          }))
+        },
         account.id
       ),
       createdBy: user.id

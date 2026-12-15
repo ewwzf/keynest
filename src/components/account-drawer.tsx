@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 
 import { CATEGORIES, categoryAccent, categoryLabel, statusLabel, type AccountStatus } from "@/lib/catalog";
-import type { AccountDetail } from "@/lib/types";
+import type { AccountDetail, AccountSnapshot, VersionSummary } from "@/lib/types";
 
 import { AccountDialog } from "./account-dialog";
 
@@ -20,6 +20,13 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [versions, setVersions] = useState<VersionSummary[] | null>(null);
+  const [versionOpen, setVersionOpen] = useState(false);
+  const [activeVersion, setActiveVersion] = useState<
+    (VersionSummary & { snapshot: AccountSnapshot }) | null
+  >(null);
+  const [versionBusy, setVersionBusy] = useState(false);
+  const [snapRevealed, setSnapRevealed] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/accounts/${accountId}`);
@@ -108,6 +115,58 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
   };
 
   const accent = detail ? categoryAccent(detail.category) : "#6e8bff";
+
+  const loadVersions = async () => {
+    setVersionOpen(true);
+    setVersions(null);
+    const response = await fetch(`/api/accounts/${accountId}/versions`);
+    if (!response.ok) {
+      notify("版本列表读取失败");
+      setVersions([]);
+      return;
+    }
+    const data = (await response.json()) as { versions: VersionSummary[] };
+    setVersions(data.versions);
+  };
+
+  const openVersion = async (versionId: string) => {
+    if (activeVersion?.id === versionId) {
+      setActiveVersion(null);
+      return;
+    }
+    setVersionBusy(true);
+    try {
+      const response = await fetch(`/api/accounts/${accountId}/versions/${versionId}`);
+      if (!response.ok) {
+        notify("版本快照读取失败");
+        return;
+      }
+      const data = (await response.json()) as { version: VersionSummary & { snapshot: AccountSnapshot } };
+      setActiveVersion(data.version);
+    } finally {
+      setVersionBusy(false);
+    }
+  };
+
+  const restoreVersion = async (version: VersionSummary) => {
+    if (!window.confirm(`恢复到 v${version.version}？当前状态会先存成一条新版本，随时能再回滚。`)) return;
+    setVersionBusy(true);
+    try {
+      const response = await fetch(`/api/accounts/${accountId}/versions/${version.id}`, { method: "POST" });
+      if (!response.ok) {
+        notify("恢复失败");
+        return;
+      }
+      setActiveVersion(null);
+      setVersions(null);
+      setVersionOpen(false);
+      await load();
+      onChanged();
+      notify(`已恢复到 v${version.version}`);
+    } finally {
+      setVersionBusy(false);
+    }
+  };
 
   return (
     <>
@@ -213,6 +272,106 @@ export function AccountDrawer({ accountId, onClose, onChanged, notify }: Props) 
                 <br />
                 更新于 {new Date(detail.updatedAt).toLocaleString("zh-CN")}
               </div>
+
+              <div className="section-label-row">
+                <span className="section-label">版本历史</span>
+                {versionOpen ? (
+                  <button className="link-btn" onClick={() => void loadVersions()} disabled={versionBusy}>
+                    刷新
+                  </button>
+                ) : null}
+              </div>
+              {!versionOpen ? (
+                <button className="btn btn-sm" onClick={() => void loadVersions()}>
+                  查看历史版本
+                </button>
+              ) : null}
+
+              {versionOpen ? (
+                <div className="version-list">
+                  {versions === null ? <div className="muted">加载中…</div> : null}
+                  {versions && versions.length === 0 ? <div className="muted">还没有历史版本。</div> : null}
+
+                  {versions?.map((version, index) => (
+                    <div className={`version-row ${activeVersion?.id === version.id ? "open" : ""}`} key={version.id}>
+                      <button className="version-head" onClick={() => void openVersion(version.id)} disabled={versionBusy}>
+                        <span className="version-tag">v{version.version}</span>
+                        {index === 0 ? <span className="version-latest">当前</span> : null}
+                        <span className="dim">{new Date(version.createdAt).toLocaleString("zh-CN")}</span>
+                        <span className="version-actor">{version.actorEmail ?? "系统"}</span>
+                      </button>
+
+                      {activeVersion?.id === version.id ? (
+                        <div className="version-body">
+                          {(activeVersion.snapshot.fields ?? []).length === 0 ? (
+                            <div className="muted">这个版本没有字段。</div>
+                          ) : null}
+                          {activeVersion.snapshot.title ||
+                          activeVersion.snapshot.username ||
+                          (activeVersion.snapshot.tags ?? []).length ? (
+                            <div className="version-meta">
+                              <span className="muted">快照</span>
+                              <span>{activeVersion.snapshot.title ?? "—"}</span>
+                              {activeVersion.snapshot.username ? (
+                                <span className="dim">{activeVersion.snapshot.username}</span>
+                              ) : null}
+                              {(activeVersion.snapshot.tags ?? []).map((tag) => (
+                                <span className="tag" key={tag}>
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                          {(activeVersion.snapshot.fields ?? []).map((field) => {
+                            const secret = field.isSecret !== false;
+                            const shown = !secret || snapRevealed[field.key];
+                            return (
+                              <div className="version-field" key={field.key}>
+                                <span className="version-field-key">
+                                  {field.label ?? field.key}
+                                  {secret ? null : <span className="badge badge-mint">非敏感</span>}
+                                </span>
+                                <span className="version-field-value">
+                                  {field.value ? (shown ? field.value : "••••••••••") : "—"}
+                                </span>
+                                {secret && field.value ? (
+                                  <button
+                                    className="version-reveal"
+                                    onClick={() =>
+                                      setSnapRevealed((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
+                                    }
+                                  >
+                                    {shown ? "隐藏" : "显示"}
+                                  </button>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                          {activeVersion.snapshot.fields &&
+                          activeVersion.snapshot.fields.length !== detail.fields.length ? (
+                            <div className="version-warning">
+                              该快照有 {activeVersion.snapshot.fields.length} 个字段，当前账号 {detail.fields.length} 个，
+                              恢复会用快照字段整体替换。
+                            </div>
+                          ) : null}
+                          <div className="version-actions">
+                            <span className="dim" style={{ fontSize: 11 }}>
+                              打开快照已写审计
+                            </span>
+                            <button
+                              className="btn btn-sm btn-primary"
+                              onClick={() => void restoreVersion(version)}
+                              disabled={versionBusy}
+                            >
+                              恢复到此版本
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>

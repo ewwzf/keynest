@@ -5,7 +5,7 @@ import { accountFields, accountVersions, accounts } from "@/db/schema";
 import { getOwnedAccount } from "@/lib/account-access";
 import { recordAudit } from "@/lib/audit";
 import { requireUser, UnauthorizedError } from "@/lib/auth";
-import { encryptSnapshot, encryptValue } from "@/lib/crypto";
+import { encryptSnapshot, decryptValue, encryptValue } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { updateAccountSchema } from "@/lib/validators";
 
@@ -79,15 +79,30 @@ export const PATCH = async (request: Request, context: RouteContext) => {
       })
       .where(eq(accounts.id, account.id));
 
+    // 快照要存「完整真实值」，所以先把现有密文解出来：
+    // 否则用户只改标题时，提交上来的字段值是空串，快照里就成了一堆空值，回溯等于没得回。
+    const existing = await tx
+      .select({
+        key: accountFields.key,
+        label: accountFields.label,
+        isSecret: accountFields.isSecret,
+        valueCipher: accountFields.valueCipher
+      })
+      .from(accountFields)
+      .where(eq(accountFields.accountId, account.id));
+    const existingByKey = new Map(existing.map((row) => [row.key, row.valueCipher]));
+    const currentPlain = new Map<string, string>();
+    for (const row of existing) {
+      try {
+        currentPlain.set(row.key, decryptValue(row.valueCipher, account.id, row.key));
+      } catch {
+        // 解不开的（例如主密钥轮换过）就留空，至少不阻塞本次更新
+      }
+    }
+
     // fields 传了就是「整组替换」，UI 编辑时直接提交当前全量字段，避免逐字段 diff 的歧义。
     // value 为空串表示「这个字段不动」：沿用原密文，否则编辑一次标题就会把所有密钥清空。
     if (payload.fields) {
-      const existing = await tx
-        .select({ key: accountFields.key, valueCipher: accountFields.valueCipher })
-        .from(accountFields)
-        .where(eq(accountFields.accountId, account.id));
-      const existingByKey = new Map(existing.map((row) => [row.key, row.valueCipher]));
-
       await tx.delete(accountFields).where(eq(accountFields.accountId, account.id));
       if (payload.fields.length > 0) {
         await tx.insert(accountFields).values(
@@ -118,7 +133,19 @@ export const PATCH = async (request: Request, context: RouteContext) => {
       notes: payload.notes ?? account.notes,
       tags: payload.tags ?? account.tags,
       status: payload.status ?? account.status,
-      fields: payload.fields ?? []
+      fields: payload.fields
+        ? payload.fields.map((field) => ({
+            key: field.key,
+            label: field.label ?? null,
+            isSecret: field.isSecret,
+            value: field.value !== "" ? field.value : currentPlain.get(field.key) ?? ""
+          }))
+        : existing.map((row) => ({
+            key: row.key,
+            label: row.label,
+            isSecret: row.isSecret,
+            value: currentPlain.get(row.key) ?? ""
+          }))
     };
 
     await tx.insert(accountVersions).values({

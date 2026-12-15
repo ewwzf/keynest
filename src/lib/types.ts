@@ -39,3 +39,25 @@ export type AuditRow = {
   accountId: string | null;
   accountTitle: string | null;
 };
+
+// 版本快照：存的是「当时这一份账号的完整明文状态」，整份加密后落库。
+// fields.value 允许空串（历史遗留数据），恢复时会被跳过。
+export type SnapshotField = { key: string; label: string | null; value: string; isSecret: boolean };
+
+export type AccountSnapshot = {
+  title?: string;
+  category?: string;
+  username?: string | null;
+  url?: string | null;
+  notes?: string | null;
+  tags?: string[];
+  status?: string;
+  fields?: SnapshotField[];
+};
+
+export type VersionSummary = {
+  id: string;
+  version: number;
+  createdAt: string;
+  actorEmail: string | null;
+};

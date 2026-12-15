@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
@@ -130,6 +131,9 @@ export function VaultApp({ email }: { email: string }) {
         <button className="btn btn-primary" onClick={() => setDialogOpen(true)}>
           + 新建
         </button>
+        <Link href="/settings" className="icon-btn" title="设置">
+          ⚙
+        </Link>
         <button className="icon-btn" title={email} onClick={logout}>
           ⎋
         </button>
@@ -266,10 +270,20 @@ export function VaultApp({ email }: { email: string }) {
 
 const ACTION_LABEL: Record<string, string> = {
   "auth.login": "登录",
+  "auth.logout": "登出",
+  "auth.password_ok_totp_required": "密码通过 · 等待验证码",
+  "auth.totp": "两步验证登录",
+  "auth.totp_failed": "验证码错误",
   "account.create": "新建账号",
   "account.update": "更新账号",
   "account.delete": "删除账号",
-  "account.reveal": "查看字段"
+  "account.reveal": "查看字段",
+  "account.version_view": "查看历史版本",
+  "account.version_restore": "回滚到旧版本",
+  "security.totp_begin": "开始绑定验证器",
+  "security.totp_enabled": "启用两步验证",
+  "security.totp_disabled": "关闭两步验证",
+  "security.totp_disable_failed": "关闭两步失败"
 };
 
 function ActivityPanel({ onClose }: { onClose: () => void }) {
@@ -315,7 +329,7 @@ function ActivityPanel({ onClose }: { onClose: () => void }) {
                   {event.fieldKey ? <span className="mono dim">· {event.fieldKey}</span> : null}
                 </div>
                 <div className="field-value" style={{ fontSize: 12 }}>
-                  {event.accountTitle ?? "—"}
+                  {event.accountTitle ?? event.actorEmail ?? "系统"}
                   <span className="dim"> · {new Date(event.createdAt).toLocaleString("zh-CN")}</span>
                 </div>
               </div>
