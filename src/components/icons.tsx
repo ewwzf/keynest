@@ -23,7 +23,10 @@ export type IconName =
   | "pulse"
   | "list"
   | "shuffle"
-  | "external";
+  | "external"
+  | "database"
+  | "download"
+  | "upload";
 
 const SHAPES: Record<IconName, ReactNode> = {
   grid: (
@@ -141,6 +144,27 @@ const SHAPES: Record<IconName, ReactNode> = {
       <path d="M14 4.5h5.5V10" />
       <path d="M19.5 4.5L11 13" />
       <path d="M18 13.6v4.6A1.8 1.8 0 0 1 16.2 20H5.8A1.8 1.8 0 0 1 4 18.2V7.8A1.8 1.8 0 0 1 5.8 6h4.6" />
+    </>
+  ),
+  database: (
+    <>
+      <ellipse cx="12" cy="5.8" rx="7.5" ry="2.9" />
+      <path d="M4.5 5.8v6.2c0 1.6 3.4 2.9 7.5 2.9s7.5-1.3 7.5-2.9V5.8" />
+      <path d="M4.5 12v6.2c0 1.6 3.4 2.9 7.5 2.9s7.5-1.3 7.5-2.9V12" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M12 4.2v10.6" />
+      <path d="M7.6 10.6L12 15l4.4-4.4" />
+      <path d="M4.5 17.2v1.3A1.8 1.8 0 0 0 6.3 20.3h11.4a1.8 1.8 0 0 0 1.8-1.8v-1.3" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 15V4.4" />
+      <path d="M7.6 8.8L12 4.4l4.4 4.4" />
+      <path d="M4.5 17.2v1.3A1.8 1.8 0 0 0 6.3 20.3h11.4a1.8 1.8 0 0 0 1.8-1.8v-1.3" />
     </>
   )
 };
