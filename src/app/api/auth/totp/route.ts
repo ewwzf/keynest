@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 
 import { users } from "@/db/schema";
 import { clientIp, recordAudit } from "@/lib/audit";
+import { sessionHoursFor } from "@/lib/config";
 import { decryptValue } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
@@ -124,9 +125,10 @@ export const POST = async (request: Request) => {
     metadata: usingRecovery ? { totp: true, recovery: true } : { totp: true }
   });
 
-  const token = await createSessionToken({ id: user.id, email: user.email });
+  const hours = await sessionHoursFor(user.id);
+  const token = await createSessionToken({ id: user.id, email: user.email }, hours);
   const store = await cookies();
-  store.set(SESSION_COOKIE, token, sessionCookieOptions);
+  store.set(SESSION_COOKIE, token, sessionCookieOptions(hours));
 
   return NextResponse.json({
     user: { id: user.id, email: user.email },

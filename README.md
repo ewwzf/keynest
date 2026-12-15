@@ -37,11 +37,16 @@ users ──< projects ──< accounts ──< account_fields
                           │
                           ├──< account_versions   (加密快照，版本回溯)
                           └──< audit_events       (谁看了哪个字段)
+
+projects ──< residential_proxies   (静态住宅线路，账密加密)
+projects ──< app_config            (工作台配置，键 → jsonb)
 ```
 
 - `accounts` 行上**没有任何密文**，只有标题、分类、标签这类可搜索元数据
 - `account_fields` 是密文的家，`(account_id, key)` 唯一
 - `account_versions` 每次更新写一整份加密快照，`(account_id, version)` 唯一
+- `residential_proxies` 只存线路元数据（标签/协议/地址/到期/状态），`password_cipher` 用伪 ID `proxy:<id>` + 字段名 `password` 派生密钥，与账号密钥互相隔离
+- `app_config` 按 `(project_id, key)` 存 jsonb，读取时逐项校验并兜底到默认值
 
 ## 两步验证（TOTP）
 
@@ -76,6 +81,21 @@ users ──< projects ──< accounts ──< account_fields
 - **快照里缺键 ≠ 当时被清空**。恢复时用 `snapshot.username === undefined ? 当前值 : snapshot.username`，只有显式 `null` 才代表"当时就是没有"。否则老版本会把后来补的 username / tags 抹掉。
 - **恢复本身也生成新版本**，所以回滚可以再回滚，不是破坏性操作。
 
+## 控制台模块
+
+`/accounts`、`/settings` 和下面 6 个页面共用 `AppShell`（左侧毛玻璃侧栏 + 右侧内容区），侧栏计数由 `/api/sidebar` 在每次数据变更后刷新。
+
+| 路径 | 做什么 | 关键点 |
+| --- | --- | --- |
+| `/residential` | 静态住宅线路账密保险箱 | 支持 socks5/http/https，到期/状态自动推导；密码单独加密，显示明文走 reveal 且 fail-closed 写审计；节点连通性用 `node:net` TCP 握手探测（4s 超时）；软删除 |
+| `/services` | 服务开关 | 目前是「静态住宅服务」总开关（`app_config.residentialService`），关闭后新建/显示账密/启停/检测全部 403 并在 `/residential` 显示只读横幅；每条线路可单独快停 |
+| `/security` | 安全状态 | 两步验证、恢复码余量、24h 风险事件、登录与会话、加密参数、数据规模、最近认证事件，全部现算不缓存 |
+| `/servers` | 服务器概览 | Node 运行时（版本/PID/内存/运行时长）、PostgreSQL 版本/库大小/连接池/8 张表行数、以及分类为 server 的账号列表 |
+| `/logs` | 操作日志 | 全量审计事件流：按分组（登录/账号/安全/住宅/系统）筛选、关键词搜索（LIKE 转义）、总数 / 24h / 明文访问三项统计 |
+| `/config` | 配置管理 | 工作台名称、新建账号默认分类、列表默认排序、会话有效期（1–168h，只影响之后新签发的 Cookie）、住宅默认协议；保存后 `router.refresh()` 立即同步侧栏与标题 |
+
+配置读写走 `/api/config`（GET / PATCH，只对变更的键写 `config.update` 审计）；`sessionHoursFor(userId)` 在登录与二步验证换 session 时读取配置决定 Cookie 有效期。
+
 ## 本地启动
 
 前置：Node ≥ 22、PostgreSQL 14+。
@@ -106,18 +126,29 @@ src/
       accounts/          # 列表、详情、reveal、versions（列表/快照/恢复）
       auth/              # 登录、二步验证、登出
       account/security/  # TOTP 启停
-      audit/             # 审计查询
+      audit/             # 审计查询（分组 / 搜索 / 统计）
+      config/            # 工作台配置（GET / PATCH）
+      sidebar/           # 侧栏计数
+      services/          # 服务开关
+      residential/       # 静态住宅列表/创建 + [id]、reveal、toggle、check
+      security/overview/ # 安全状态快照
+      servers/overview/  # 运行时 + 数据库 + 服务器类账号
     accounts/            # 主界面（服务端守卫）
+    residential/  services/  security/  servers/  logs/  config/
     settings/            # 登录安全设置
     login/               # 两段式：密码 → 验证码
-  components/            # 客户端交互：列表、抽屉、编辑弹窗
+  components/            # app-shell、各页 view、列表、抽屉、编辑弹窗、toast
   lib/
     crypto.ts            # 加密原语，无业务依赖
     db.ts  schema.ts     # Drizzle
-    auth.ts session.ts   # 会话
+    auth.ts session.ts   # 会话（有效期读配置）
     totp.ts              # RFC 6238，无依赖
     recovery.ts          # 一次性恢复码：生成 / argon2 哈希 / 消耗
     catalog.ts           # 分类与字段模板
+    config.ts            # 工作台配置：默认值 / 归一化 / 读写
+    residential.ts proxy-access.ts   # 静态住宅元数据与归属校验
+    audit-labels.ts      # 审计动作 → 中文标签 / 分组 / 风险判定
+    sidebar.ts format.ts # 侧栏计数、格式化工具
 scripts/seed.ts
 drizzle/                 # 生成的 SQL 迁移
 ```
@@ -131,6 +162,7 @@ drizzle/                 # 生成的 SQL 迁移
 - 版本回溯端到端：改一次生成一版 → 展开看快照 → 恢复旧版 → 字段回来且生成新版本；老快照缺 username 键时不再清空当前值
 - 恢复码端到端：生成 10 个 → 库里只有密文 → 用其中一个登录成功且剩余 9 → 同一个码复用被拒 → 重新生成后回到 10；普通 6 位码不受影响
 - 界面端到端（浏览器实测）：侧栏分类/标签筛选、`/` 聚焦搜索、搜索清空、按字段数排序、无结果空状态与清除筛选、抽屉版本快照、新建弹窗、设置页
+- 控制台端到端（API 冒烟 + 浏览器实测）：静态住宅新建/显示账密/TCP 检测（可达与 ECONNREFUSED 两例）/启停/改标签保留原密码/改密码；服务总开关关闭期间 reveal、新建、启停均 403 且页面只读；`/logs` 分组筛选与关键词搜索；`/config` 改名保存后侧栏品牌即时同步并改回；`/accounts?category=ai`、`?tag=` 与清除筛选回归
 
 ## 还没做
 

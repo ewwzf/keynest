@@ -66,3 +66,13 @@ export const decryptRecoveryHashes = (userId: string, cipher: string): string[] 
   const parsed: unknown = JSON.parse(decryptValue(cipher, `user:${userId}`, "recovery"));
   return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
 };
+
+// 只数剩余条数，不解出明文：状态页/服务页展示用
+export const countRecoveryRemaining = (userId: string, cipher: string | null): number | null => {
+  if (!cipher) return null;
+  try {
+    return decryptRecoveryHashes(userId, cipher).length;
+  } catch {
+    return null;
+  }
+};

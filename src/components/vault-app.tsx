@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
+import { actionLabel } from "@/lib/audit-labels";
 import { CATEGORIES, categoryAccent, categoryLabel } from "@/lib/catalog";
 import type { AccountCounts, AccountListItem, AuditRow } from "@/lib/types";
 
@@ -34,7 +34,21 @@ const relativeTime = (iso: string): string => {
   return new Date(iso).toLocaleDateString("zh-CN");
 };
 
-export function VaultApp({ email }: { email: string }) {
+type VaultAppProps = {
+  initialCategory?: string;
+  initialFavorite?: boolean;
+  initialTag?: string | null;
+  initialSort?: SortKey;
+  defaultCategory?: string;
+};
+
+export function VaultApp({
+  initialCategory = "all",
+  initialFavorite = false,
+  initialTag = null,
+  initialSort = "recent",
+  defaultCategory = "ai"
+}: VaultAppProps) {
   const router = useRouter();
   const [rows, setRows] = useState<AccountListItem[]>([]);
   const [counts, setCounts] = useState<AccountCounts>(EMPTY_COUNTS);
@@ -43,10 +57,10 @@ export function VaultApp({ email }: { email: string }) {
 
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [category, setCategory] = useState("all");
-  const [favoriteOnly, setFavoriteOnly] = useState(false);
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [sort, setSort] = useState<SortKey>("recent");
+  const [category, setCategory] = useState(initialCategory);
+  const [favoriteOnly, setFavoriteOnly] = useState(initialFavorite);
+  const [tagFilter, setTagFilter] = useState<string | null>(initialTag);
+  const [sort, setSort] = useState<SortKey>(initialSort);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -54,6 +68,20 @@ export function VaultApp({ email }: { email: string }) {
   const [toast, setToast] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
+
+  // 侧栏/地址栏是筛选条件的来源：URL 变了，这里跟着同步
+  useEffect(() => {
+    setCategory(initialCategory);
+  }, [initialCategory]);
+  useEffect(() => {
+    setFavoriteOnly(initialFavorite);
+  }, [initialFavorite]);
+  useEffect(() => {
+    setTagFilter(initialTag);
+  }, [initialTag]);
+  useEffect(() => {
+    setSort(initialSort);
+  }, [initialSort]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -83,6 +111,8 @@ export function VaultApp({ email }: { email: string }) {
       const data = (await response.json()) as { accounts: AccountListItem[]; counts?: AccountCounts };
       setRows(data.accounts);
       if (data.counts) setCounts(data.counts);
+      // 通知 AppShell 刷新侧栏分类/标签计数
+      window.dispatchEvent(new Event("keynest:refresh-sidebar"));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "加载失败");
     } finally {
@@ -122,32 +152,28 @@ export function VaultApp({ email }: { email: string }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activityOpen, dialogOpen, selectedId]);
 
-  const logout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.replace("/login");
-  };
-
-  const viewAll = () => {
-    setFavoriteOnly(false);
-    setCategory("all");
-  };
-  const viewFavorites = () => {
-    setFavoriteOnly(true);
-    setCategory("all");
-  };
-  const viewCategory = (id: string) => {
-    setFavoriteOnly(false);
-    setCategory(id);
-  };
   const clearFilters = () => {
     setCategory("all");
     setFavoriteOnly(false);
     setTagFilter(null);
     setQuery("");
     setDebounced("");
+    if (initialCategory !== "all" || initialFavorite || initialTag) {
+      router.replace("/accounts", { scroll: false });
+    }
   };
 
-  const isAll = !favoriteOnly && category === "all";
+  const clearTag = () => {
+    setTagFilter(null);
+    if (initialTag) {
+      const params = new URLSearchParams();
+      if (category !== "all") params.set("category", category);
+      if (favoriteOnly) params.set("favorite", "1");
+      const qs = params.toString();
+      router.replace(qs ? `/accounts?${qs}` : "/accounts", { scroll: false });
+    }
+  };
+
   const activeCategory = category !== "all" ? CATEGORIES.find((item) => item.id === category) ?? null : null;
   const title = favoriteOnly ? "收藏" : activeCategory ? activeCategory.label : "全部账号";
   const crumb = favoriteOnly ? "Favorites" : activeCategory ? activeCategory.id.toUpperCase() : "Overview";
@@ -183,104 +209,7 @@ export function VaultApp({ email }: { email: string }) {
   const viewSummary = viewParts.join(" · ");
 
   return (
-    <div className="app">
-      <aside className="side">
-        <div className="side-brand">
-          <span className="brand-mark">K</span>
-          <div>
-            <div className="brand-name">Keynest</div>
-            <div className="brand-sub">Private Vault</div>
-          </div>
-        </div>
-
-        <nav className="side-scroll" aria-label="保险箱导航">
-          <div className="side-label">保险箱</div>
-          <button className="side-item" data-active={isAll} onClick={viewAll}>
-            <span className="side-ico">
-              <Icon name="grid" />
-            </span>
-            <span className="side-name">全部账号</span>
-            <span className="side-count">{counts.all}</span>
-          </button>
-          <button className="side-item" data-active={favoriteOnly} onClick={viewFavorites}>
-            <span className="side-ico">
-              <Icon name="star" filled={favoriteOnly} />
-            </span>
-            <span className="side-name">收藏</span>
-            <span className="side-count">{counts.favorite}</span>
-          </button>
-          <button className="side-item" onClick={() => setActivityOpen(true)}>
-            <span className="side-ico">
-              <Icon name="clock" />
-            </span>
-            <span className="side-name">审计记录</span>
-          </button>
-
-          <div className="side-label">分类</div>
-          {CATEGORIES.map((item) => {
-            const amount = counts.byCategory[item.id] ?? 0;
-            return (
-              <button
-                key={item.id}
-                className="side-item"
-                data-active={!favoriteOnly && category === item.id}
-                onClick={() => viewCategory(item.id)}
-              >
-                <span className="side-ico">
-                  <span className="side-dot" style={{ color: item.accent }} />
-                </span>
-                <span className="side-name">{item.label}</span>
-                <span className="side-count" data-zero={amount === 0}>
-                  {amount}
-                </span>
-              </button>
-            );
-          })}
-
-          {counts.tags.length > 0 ? (
-            <>
-              <div className="side-label">标签</div>
-              <div className="side-tags">
-                {counts.tags.map((item) => (
-                  <button
-                    key={item.tag}
-                    className="side-tag"
-                    data-active={tagFilter === item.tag}
-                    onClick={() => setTagFilter(tagFilter === item.tag ? null : item.tag)}
-                    title={`按标签筛选：${item.tag}`}
-                  >
-                    {item.tag}
-                    <span>{item.count}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : null}
-        </nav>
-
-        <div className="side-foot">
-          <Link href="/settings" className="side-item">
-            <span className="side-ico">
-              <Icon name="sliders" />
-            </span>
-            <span className="side-name">设置与安全</span>
-          </Link>
-          <div className="side-user">
-            <span className="side-user-dot" />
-            <span className="side-user-email" title={email}>
-              {email}
-            </span>
-            <button className="icon-btn" title="退出登录" onClick={() => void logout()}>
-              <Icon name="logout" size={15} />
-            </button>
-          </div>
-          <div className="side-note">
-            <Icon name="lock" size={12} />
-            AES-256-GCM 字段级加密
-          </div>
-        </div>
-      </aside>
-
+    <>
       <main className="main">
         <header className="page-head">
           <div className="page-head-copy">
@@ -344,7 +273,7 @@ export function VaultApp({ email }: { email: string }) {
           </div>
 
           {tagFilter ? (
-            <button className="filter-chip" onClick={() => setTagFilter(null)} title="清除标签筛选">
+            <button className="filter-chip" onClick={clearTag} title="清除标签筛选">
               <Icon name="tag" size={12} />
               {tagFilter}
               <Icon name="x" size={11} />
@@ -484,6 +413,7 @@ export function VaultApp({ email }: { email: string }) {
 
       {dialogOpen ? (
         <AccountDialog
+          defaultCategory={defaultCategory}
           onClose={() => setDialogOpen(false)}
           onSaved={() => {
             setDialogOpen(false);
@@ -496,32 +426,9 @@ export function VaultApp({ email }: { email: string }) {
       {activityOpen ? <ActivityPanel onClose={() => setActivityOpen(false)} /> : null}
 
       {toast ? <div className="toast">{toast}</div> : null}
-    </div>
+    </>
   );
 }
-
-const ACTION_LABEL: Record<string, string> = {
-  "auth.login": "登录",
-  "auth.logout": "登出",
-  "auth.password_ok_totp_required": "密码通过 · 等待验证码",
-  "auth.totp": "两步验证登录",
-  "auth.totp_failed": "验证码错误",
-  "auth.totp_recovery_used": "恢复码登录",
-  "auth.totp_recovery_failed": "恢复码无效",
-  "account.create": "新建账号",
-  "account.update": "更新账号",
-  "account.delete": "删除账号",
-  "account.reveal": "查看字段",
-  "account.version_view": "查看历史版本",
-  "account.version_restore": "回滚到旧版本",
-  "security.totp_begin": "开始绑定验证器",
-  "security.totp_enabled": "启用两步验证",
-  "security.totp_disabled": "关闭两步验证",
-  "security.totp_disable_failed": "关闭两步失败",
-  "security.recovery_codes_created": "生成恢复码",
-  "security.recovery_codes_regenerated": "重新生成恢复码",
-  "security.recovery_codes_failed": "恢复码操作失败"
-};
 
 function ActivityPanel({ onClose }: { onClose: () => void }) {
   const [events, setEvents] = useState<AuditRow[]>([]);
@@ -562,7 +469,7 @@ function ActivityPanel({ onClose }: { onClose: () => void }) {
             <div className="field-row" key={event.id}>
               <div className="field-info">
                 <div className="field-label">
-                  {ACTION_LABEL[event.action] ?? event.action}
+                  {actionLabel(event.action)}
                   {event.fieldKey ? <span className="mono dim">· {event.fieldKey}</span> : null}
                 </div>
                 <div className="field-value" style={{ fontSize: 12 }}>
