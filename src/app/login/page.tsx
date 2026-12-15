@@ -7,6 +7,12 @@ type Step = "password" | "totp";
 
 const secondsLeft = () => 30 - (Math.floor(Date.now() / 1000) % 30);
 
+// 输入时自动大写、去杂字符、第 5 位后补横线：用户抄码时少一步纠错
+const formatRecovery = (value: string): string => {
+  const raw = value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  return raw.length > 4 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
+};
+
 const LoginForm = () => {
   const router = useRouter();
   const params = useSearchParams();
@@ -15,15 +21,19 @@ const LoginForm = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [remain, setRemain] = useState(secondsLeft);
 
+  const recoveryRaw = recoveryCode.replace(/[^A-Z0-9]/g, "");
+
   useEffect(() => {
-    if (step !== "totp") return;
+    if (step !== "totp" || useRecovery) return;
     const timer = window.setInterval(() => setRemain(secondsLeft()), 1000);
     return () => window.clearInterval(timer);
-  }, [step]);
+  }, [step, useRecovery]);
 
   const finish = () => {
     const next = params.get("next");
@@ -52,6 +62,8 @@ const LoginForm = () => {
         setChallenge(data.challenge);
         setPassword("");
         setCode("");
+        setRecoveryCode("");
+        setUseRecovery(false);
         setStep("totp");
         return;
       }
@@ -71,12 +83,13 @@ const LoginForm = () => {
       const response = await fetch("/api/auth/totp", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challenge, code })
+        body: JSON.stringify(useRecovery ? { challenge, recoveryCode } : { challenge, code })
       });
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as { error?: string } | null;
         setError(data?.error ?? "验证失败");
         setCode("");
+        setRecoveryCode("");
         return;
       }
       finish();
@@ -85,6 +98,15 @@ const LoginForm = () => {
     } finally {
       setPending(false);
     }
+  };
+
+  const backToPassword = () => {
+    setStep("password");
+    setChallenge("");
+    setCode("");
+    setRecoveryCode("");
+    setUseRecovery(false);
+    setError(null);
   };
 
   return (
@@ -147,47 +169,81 @@ const LoginForm = () => {
           <>
             <h1 className="auth-title">两步验证</h1>
             <p className="auth-sub">
-              打开认证器 App，输入当前 6 位验证码。密码已经通过，验证码对了才算登录。
+              {useRecovery
+                ? "输入一个还没用过的恢复码。每个恢复码只能用一次，登录后可在设置里重新生成。"
+                : "打开认证器 App，输入当前 6 位验证码。密码已经通过，验证码对了才算登录。"}
             </p>
 
             <form onSubmit={submitCode} style={{ display: "grid", gap: 12 }}>
-              <div>
-                <label className="lbl" htmlFor="code">
-                  验证码
-                </label>
-                <input
-                  id="code"
-                  className="input otp-input"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={code}
-                  onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
-                  placeholder="000000"
-                  autoFocus
-                  required
-                />
-                <div className="otp-hint">
-                  <span className={`otp-clock${remain <= 5 ? " warn" : ""}`}>{String(remain).padStart(2, "0")}s</span>
-                  <span>后验证码刷新 · 连续错误会短暂锁定</span>
+              {useRecovery ? (
+                <div>
+                  <label className="lbl" htmlFor="recovery-code">
+                    恢复码
+                  </label>
+                  <input
+                    id="recovery-code"
+                    className="input recovery-input"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    maxLength={9}
+                    value={recoveryCode}
+                    onChange={(event) => setRecoveryCode(formatRecovery(event.target.value))}
+                    placeholder="XXXX-XXXX"
+                    autoFocus
+                    required
+                  />
+                  <div className="otp-hint">
+                    <span>8 位字母数字，横线可省略 · 用过即作废</span>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <label className="lbl" htmlFor="code">
+                    验证码
+                  </label>
+                  <input
+                    id="code"
+                    className="input otp-input"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
+                    placeholder="000000"
+                    autoFocus
+                    required
+                  />
+                  <div className="otp-hint">
+                    <span className={`otp-clock${remain <= 5 ? " warn" : ""}`}>{String(remain).padStart(2, "0")}s</span>
+                    <span>后验证码刷新 · 连续错误会短暂锁定</span>
+                  </div>
+                </div>
+              )}
 
               {error ? <div className="auth-error">{error}</div> : null}
 
-              <button className="btn btn-primary" type="submit" disabled={pending || code.length !== 6} style={{ height: 40 }}>
-                {pending ? "验证中…" : "验证并进入"}
+              <button
+                className="btn btn-primary"
+                type="submit"
+                disabled={pending || (useRecovery ? recoveryRaw.length !== 8 : code.length !== 6)}
+                style={{ height: 40 }}
+              >
+                {pending ? "验证中…" : useRecovery ? "用恢复码进入" : "验证并进入"}
               </button>
               <button
                 type="button"
                 className="btn btn-ghost"
                 onClick={() => {
-                  setStep("password");
-                  setChallenge("");
+                  setUseRecovery((prev) => !prev);
                   setCode("");
+                  setRecoveryCode("");
                   setError(null);
                 }}
               >
+                {useRecovery ? "改用认证器验证码" : "无法使用认证器？用恢复码"}
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={backToPassword}>
                 返回重新输入密码
               </button>
             </form>

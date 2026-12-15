@@ -1177,6 +1177,78 @@ label.lbl {
   background: rgba(255, 255, 255, 0.03);
 }
 
+.status-pill.warn {
+  color: #f3d6a4;
+  border-color: rgba(214, 158, 46, 0.35);
+  background: rgba(214, 158, 46, 0.1);
+}
+
+.recovery-block {
+  margin-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 16px;
+}
+
+.recovery-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recovery-desc {
+  font-size: 12.5px;
+  margin: 4px 0 12px;
+  line-height: 1.6;
+}
+
+.recovery-codes {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(140, 165, 255, 0.3);
+  background: rgba(110, 139, 255, 0.08);
+}
+
+.recovery-codes-note {
+  font-size: 11.5px;
+  color: #f3d6a4;
+  margin-bottom: 10px;
+  line-height: 1.5;
+}
+
+.recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+}
+
+.recovery-code {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+  color: #e2e9ff;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  user-select: all;
+}
+
+.recovery-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.recovery-input {
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  padding: 10px 12px;
+  text-transform: uppercase;
+}
+
 .setup-block {
   margin-top: 18px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);

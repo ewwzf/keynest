@@ -21,6 +21,8 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     // TOTP 密钥按字段加密存，不落明文。MVP 先留列，登录流程后续接。
     totpSecretCipher: text("totp_secret_cipher"),
+    // 一次性恢复码：argon2 哈希数组的 JSON，再用 AES-GCM 加密。明文只在生成那一刻出现一次。
+    totpRecoveryCodesCipher: text("totp_recovery_codes_cipher"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true })
   },

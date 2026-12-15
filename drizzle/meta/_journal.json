@@ -8,6 +8,13 @@
       "when": 1797350784326,
       "tag": "0000_strange_mariko_yashida",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797358001867,
+      "tag": "0001_giant_gabe_jones",
+      "breakpoints": true
     }
   ]
 }
