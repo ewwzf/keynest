@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ACCOUNT_STATUS } from "./catalog";
+import { ACCOUNT_STATUS, CATEGORIES } from "./catalog";
 
 export const loginSchema = z.object({
   // 自用实例允许内网/本地域名（you@local 这种），所以不用 zod 的严格 email 校验
@@ -41,3 +41,56 @@ export const updateAccountSchema = createAccountSchema.partial().extend({
 export const revealSchema = z.object({
   keys: z.array(z.string().min(1)).min(1).max(20)
 });
+
+// ---------- 配置 ----------
+export const configPatchSchema = z.object({
+  workspaceName: z.string().trim().min(1, "工作台名称不能为空").max(40, "工作台名称最多 40 个字").optional(),
+  defaultCategory: z
+    .string()
+    .refine((value) => CATEGORIES.some((category) => category.id === value), "分类不存在")
+    .optional(),
+  defaultSort: z.enum(["recent", "name", "fields"]).optional(),
+  sessionHours: z
+    .number()
+    .int("会话时长必须是整数小时")
+    .min(1, "会话时长至少 1 小时")
+    .max(168, "会话时长最多 168 小时（7 天）")
+    .optional(),
+  defaultProxyProtocol: z.enum(["socks5", "http", "https"]).optional(),
+  residentialService: z.boolean().optional()
+});
+
+export const serviceToggleSchema = z.object({
+  residential: z.boolean()
+});
+
+// ---------- 静态住宅 ----------
+const proxyBaseSchema = {
+  label: z.string().trim().min(1, "线路名称必填").max(80, "线路名称最多 80 个字"),
+  provider: z.string().trim().max(80).nullish(),
+  country: z.string().trim().max(40).nullish(),
+  city: z.string().trim().max(60).nullish(),
+  host: z
+    .string()
+    .trim()
+    .min(1, "主机地址必填")
+    .max(200)
+    .regex(/^[a-zA-Z0-9._:-]+$/, "主机地址只允许字母、数字、点、横线、下划线和冒号"),
+  port: z.coerce
+    .number()
+    .int("端口必须是整数")
+    .min(1, "端口范围 1–65535")
+    .max(65535, "端口范围 1–65535"),
+  protocol: z.enum(["socks5", "http", "https"]).default("socks5"),
+  username: z.string().trim().max(120).nullish(),
+  // 密码只在写接口出现；读接口永远不返回，明文走 reveal
+  password: z.string().max(500).nullish(),
+  status: z.enum(["active", "standby", "disabled"]).default("active"),
+  // 前端传 YYYY-MM-DD，这里统一解析成 Date | null
+  expiresAt: z.string().trim().max(40).nullish(),
+  note: z.string().max(2000).nullish(),
+  tags: z.array(z.string().trim().min(1).max(32)).max(20).default([])
+};
+
+export const createProxySchema = z.object(proxyBaseSchema);
+export const updateProxySchema = z.object(proxyBaseSchema).partial();

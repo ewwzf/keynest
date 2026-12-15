@@ -9,15 +9,19 @@ type DraftField = { key: string; label: string; value: string; isSecret: boolean
 
 type Props = {
   account?: AccountDetail;
+  defaultCategory?: string;
   onClose: () => void;
   onSaved: () => void;
 };
 
-export function AccountDialog({ account, onClose, onSaved }: Props) {
+export function AccountDialog({ account, defaultCategory = "ai", onClose, onSaved }: Props) {
   const editing = Boolean(account);
+  const initialCategory: CategoryId = CATEGORIES.some((item) => item.id === defaultCategory)
+    ? (defaultCategory as CategoryId)
+    : "ai";
 
   const [title, setTitle] = useState(account?.title ?? "");
-  const [category, setCategory] = useState<CategoryId>((account?.category as CategoryId) ?? "ai");
+  const [category, setCategory] = useState<CategoryId>((account?.category as CategoryId) ?? initialCategory);
   const [username, setUsername] = useState(account?.username ?? "");
   const [url, setUrl] = useState(account?.url ?? "");
   const [notes, setNotes] = useState(account?.notes ?? "");
@@ -31,7 +35,7 @@ export function AccountDialog({ account, onClose, onSaved }: Props) {
         isSecret: field.isSecret
       }));
     }
-    return FIELD_TEMPLATES.ai.map((template) => ({
+    return FIELD_TEMPLATES[initialCategory].map((template) => ({
       key: template.key,
       label: template.label,
       value: "",

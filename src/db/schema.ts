@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -130,6 +131,54 @@ export const auditEvents = pgTable(
   ]
 );
 
+// 静态住宅代理线路：账号/密码和账号字段一样只落密文（AES-GCM，AAD 绑定 proxy:<id>），
+// 明文同样只有 reveal 接口一个出口，并且必须写审计。
+export const residentialProxies = pgTable(
+  "residential_proxies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    provider: text("provider"),
+    country: text("country"),
+    city: text("city"),
+    host: text("host").notNull(),
+    port: integer("port").notNull(),
+    // socks5 | http | https
+    protocol: text("protocol").notNull().default("socks5"),
+    username: text("username"),
+    passwordCipher: text("password_cipher"),
+    // active | standby | disabled | expired
+    status: text("status").notNull().default("active"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    note: text("note"),
+    tags: text("tags").array().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true })
+  },
+  (table) => [
+    index("residential_project_idx").on(table.projectId),
+    index("residential_alive_idx").on(table.projectId, table.updatedAt)
+  ]
+);
+
+// 工作台级配置（kv）：配置项很少、每种类型不同，用 jsonb 存值比给每项开列更耐改。
+export const appConfig = pgTable(
+  "app_config",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    value: jsonb("value").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.key] })]
+);
+
 export const usersRelations = relations(users, ({ many }) => ({
   projects: many(projects)
 }));
@@ -154,3 +203,5 @@ export type Project = typeof projects.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type AccountField = typeof accountFields.$inferSelect;
 export type AuditEvent = typeof auditEvents.$inferSelect;
+export type ResidentialProxy = typeof residentialProxies.$inferSelect;
+export type AppConfigRow = typeof appConfig.$inferSelect;
