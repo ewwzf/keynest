@@ -10,6 +10,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "auth.totp_recovery_failed": "恢复码无效",
   "account.create": "新建账号",
   "account.update": "更新账号",
+  "account.favorite": "切换收藏",
   "account.delete": "删除账号",
   "account.reveal": "查看字段",
   "account.version_view": "查看历史版本",

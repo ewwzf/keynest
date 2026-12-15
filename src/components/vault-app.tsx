@@ -1,10 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 
 import { actionLabel } from "@/lib/audit-labels";
-import { CATEGORIES, categoryAccent, categoryLabel } from "@/lib/catalog";
+import { CATEGORIES, categoryAccent, categoryLabel, statusLabel, type AccountStatus } from "@/lib/catalog";
 import type { AccountCounts, AccountListItem, AuditRow } from "@/lib/types";
 
 import { AccountDrawer } from "./account-drawer";
@@ -20,6 +21,16 @@ const EMPTY_COUNTS: AccountCounts = {
 };
 
 type SortKey = "recent" | "name" | "fields";
+type ViewMode = "grid" | "list";
+
+const VIEW_STORAGE_KEY = "keynest:view";
+
+const statusTone = (status: string): string => {
+  if (status === "expiring") return "warn";
+  if (status === "expired") return "danger";
+  if (status === "disabled") return "off";
+  return "on";
+};
 
 const relativeTime = (iso: string): string => {
   const then = new Date(iso).getTime();
@@ -50,6 +61,7 @@ export function VaultApp({
   defaultCategory = "ai"
 }: VaultAppProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [rows, setRows] = useState<AccountListItem[]>([]);
   const [counts, setCounts] = useState<AccountCounts>(EMPTY_COUNTS);
   const [loading, setLoading] = useState(true);
@@ -61,6 +73,8 @@ export function VaultApp({
   const [favoriteOnly, setFavoriteOnly] = useState(initialFavorite);
   const [tagFilter, setTagFilter] = useState<string | null>(initialTag);
   const [sort, setSort] = useState<SortKey>(initialSort);
+  const [view, setView] = useState<ViewMode>("grid");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -68,6 +82,37 @@ export function VaultApp({
   const [toast, setToast] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const toastTimer = useRef<number | null>(null);
+  const copiedTimer = useRef<number | null>(null);
+
+  // 视图偏好只存在本机浏览器，不进数据库
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(VIEW_STORAGE_KEY);
+      if (saved === "grid" || saved === "list") setView(saved);
+    } catch {
+      // 隐私模式禁 localStorage 时按默认卡片视图走
+    }
+  }, []);
+
+  const changeView = (next: ViewMode) => {
+    setView(next);
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // 忽略存储失败
+    }
+  };
+
+  // 侧栏「新建账号」是 /accounts?new=1：打开弹窗后把参数从地址栏抹掉，刷新不会再弹
+  useEffect(() => {
+    if (searchParams.get("new") !== "1") return;
+    setDialogOpen(true);
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("new");
+    const qs = next.toString();
+    router.replace(qs ? `/accounts?${qs}` : "/accounts", { scroll: false });
+  }, [router, searchParams]);
 
   // 侧栏/地址栏是筛选条件的来源：URL 变了，这里跟着同步
   useEffect(() => {
@@ -85,8 +130,17 @@ export function VaultApp({
 
   const notify = useCallback((message: string) => {
     setToast(message);
-    window.setTimeout(() => setToast(null), 2200);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+      if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+    },
+    []
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query.trim()), 220);
@@ -124,9 +178,9 @@ export function VaultApp({
     void load();
   }, [load]);
 
-  // ⌘K / Ctrl+K 聚焦搜索，非输入态按 / 也能搜；Esc 关闭浮层
+  // ⌘K / Ctrl+K 聚焦搜索，非输入态按 / 也能搜，N 新建；Esc 关闭浮层
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing =
         Boolean(target) &&
@@ -140,6 +194,20 @@ export function VaultApp({
       if (event.key === "/" && !typing && !dialogOpen && !selectedId && !activityOpen) {
         event.preventDefault();
         searchRef.current?.focus();
+        return;
+      }
+      if (
+        event.key.toLowerCase() === "n" &&
+        !typing &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !dialogOpen &&
+        !selectedId &&
+        !activityOpen
+      ) {
+        event.preventDefault();
+        setDialogOpen(true);
         return;
       }
       if (event.key === "Escape") {
@@ -171,6 +239,52 @@ export function VaultApp({
       if (favoriteOnly) params.set("favorite", "1");
       const qs = params.toString();
       router.replace(qs ? `/accounts?${qs}` : "/accounts", { scroll: false });
+    }
+  };
+
+  const toggleFavorite = async (event: MouseEvent, row: AccountListItem) => {
+    event.stopPropagation();
+    const next = !row.favorite;
+    setRows((current) => current.map((item) => (item.id === row.id ? { ...item, favorite: next } : item)));
+    try {
+      const response = await fetch(`/api/accounts/${row.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ favorite: next })
+      });
+      if (!response.ok) {
+        notify("收藏失败");
+        void load();
+        return;
+      }
+      notify(next ? "已收藏" : "已取消收藏");
+      void load();
+    } catch {
+      notify("网络异常");
+      void load();
+    }
+  };
+
+  const copyUsername = async (event: MouseEvent, row: AccountListItem) => {
+    event.stopPropagation();
+    if (!row.username) return;
+    try {
+      await navigator.clipboard.writeText(row.username);
+      setCopiedId(row.id);
+      notify("已复制账号");
+      if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopiedId((current) => (current === row.id ? null : current)), 1600);
+    } catch {
+      notify("复制失败");
+    }
+  };
+
+  const openCard = (row: AccountListItem) => setSelectedId(row.id);
+
+  const onCardKeyDown = (event: KeyboardEvent, row: AccountListItem) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openCard(row);
     }
   };
 
@@ -208,6 +322,38 @@ export function VaultApp({
   if (debounced) viewParts.push(`“${debounced}”`);
   const viewSummary = viewParts.join(" · ");
 
+  const quickActions = (row: AccountListItem) => (
+    <span className="card-acts">
+      <button
+        type="button"
+        className="card-act"
+        data-on={row.favorite}
+        title={row.favorite ? "取消收藏" : "收藏"}
+        aria-label={row.favorite ? `取消收藏 ${row.title}` : `收藏 ${row.title}`}
+        aria-pressed={row.favorite}
+        onClick={(event) => void toggleFavorite(event, row)}
+      >
+        <Icon name="star" size={13} filled={row.favorite} />
+      </button>
+      {row.username ? (
+        <button
+          type="button"
+          className="card-act"
+          data-copied={copiedId === row.id}
+          title="复制账号 / 邮箱"
+          aria-label={`复制 ${row.title} 的账号`}
+          onClick={(event) => void copyUsername(event, row)}
+        >
+          <Icon name={copiedId === row.id ? "check" : "copy"} size={13} />
+        </button>
+      ) : null}
+    </span>
+  );
+
+  const statusBadge = (status: string) => (
+    <span className={`status-pill ${statusTone(status)}`}>{statusLabel[status as AccountStatus] ?? status}</span>
+  );
+
   return (
     <>
       <main className="main">
@@ -218,6 +364,10 @@ export function VaultApp({
             <p className="page-sub">{subtitle}</p>
           </div>
           <div className="page-head-actions">
+            <button className="btn btn-ghost btn-lg" onClick={() => setActivityOpen(true)} title="最近 80 条审计记录">
+              <Icon name="clock" size={15} />
+              最近动态
+            </button>
             <button className="btn btn-primary btn-lg" onClick={() => setDialogOpen(true)}>
               <Icon name="plus" size={15} />
               新建账号
@@ -280,19 +430,46 @@ export function VaultApp({
             </button>
           ) : null}
 
-          <label className="sort">
-            <span className="sort-label">排序</span>
-            <select
-              className="select select-sm"
-              value={sort}
-              onChange={(event) => setSort(event.target.value as SortKey)}
-              aria-label="排序方式"
-            >
-              <option value="recent">最近更新</option>
-              <option value="name">名称 A–Z</option>
-              <option value="fields">字段最多</option>
-            </select>
-          </label>
+          <div className="toolbar-right">
+            <div className="view-switch" role="group" aria-label="视图切换">
+              <button
+                type="button"
+                className="view-btn"
+                data-active={view === "grid"}
+                aria-pressed={view === "grid"}
+                aria-label="卡片视图"
+                title="卡片视图"
+                onClick={() => changeView("grid")}
+              >
+                <Icon name="grid" size={14} />
+              </button>
+              <button
+                type="button"
+                className="view-btn"
+                data-active={view === "list"}
+                aria-pressed={view === "list"}
+                aria-label="列表视图"
+                title="列表视图"
+                onClick={() => changeView("list")}
+              >
+                <Icon name="list" size={14} />
+              </button>
+            </div>
+
+            <label className="sort">
+              <span className="sort-label">排序</span>
+              <select
+                className="select select-sm"
+                value={sort}
+                onChange={(event) => setSort(event.target.value as SortKey)}
+                aria-label="排序方式"
+              >
+                <option value="recent">最近更新</option>
+                <option value="name">名称 A–Z</option>
+                <option value="fields">字段最多</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         {error ? (
@@ -302,103 +479,191 @@ export function VaultApp({
           </div>
         ) : null}
 
-        <div className="grid">
-          {loading && rows.length === 0
-            ? Array.from({ length: 8 }).map((_, index) => <div className="skeleton" key={index} />)
-            : null}
+        {view === "grid" ? (
+          <div className="grid">
+            {loading && rows.length === 0
+              ? Array.from({ length: 8 }).map((_, index) => <div className="skeleton" key={index} />)
+              : null}
 
-          {!loading && sortedRows.length === 0 && !error ? (
-            counts.all === 0 ? (
-              <div className="empty">
-                <strong>这里还是空的</strong>
-                <span>从「新建账号」开始，先放一个 OpenAI 的 API Key 试试。</span>
-              </div>
-            ) : (
-              <div className="empty">
-                <strong>没有匹配的账号</strong>
-                <span>换个关键词，或者清除当前的筛选条件。</span>
-                <button className="btn btn-sm" onClick={clearFilters}>
-                  清除筛选
-                </button>
-              </div>
-            )
-          ) : null}
+            {!loading && sortedRows.length === 0 && !error ? (
+              counts.all === 0 ? (
+                <div className="empty">
+                  <strong>这里还是空的</strong>
+                  <span>从「新建账号」开始，先放一个 OpenAI 的 API Key 试试。</span>
+                </div>
+              ) : (
+                <div className="empty">
+                  <strong>没有匹配的账号</strong>
+                  <span>换个关键词，或者清除当前的筛选条件。</span>
+                  <button className="btn btn-sm" onClick={clearFilters}>
+                    清除筛选
+                  </button>
+                </div>
+              )
+            ) : null}
 
-          {sortedRows.map((row, index) => {
-            const accent = categoryAccent(row.category);
-            return (
-              <button
-                key={row.id}
-                className="card"
-                style={{ "--accent-line": accent, "--i": index } as CSSProperties}
-                onPointerMove={(event) => {
-                  // 让卡片高光跟随指针；只写 CSS 变量，不触发 React 重渲染
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-                  event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
-                }}
-                onClick={() => setSelectedId(row.id)}
-              >
-                <div className="card-head">
-                  <span className="avatar" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
-                    {row.title.slice(0, 1).toUpperCase()}
-                  </span>
-                  <div className="card-id">
-                    <div className="card-title">
-                      {row.title}
-                      {row.favorite ? (
-                        <span className="star" title="已收藏">
-                          <Icon name="star" size={12} filled />
-                        </span>
-                      ) : null}
+            {sortedRows.map((row, index) => {
+              const accent = categoryAccent(row.category);
+              return (
+                <div
+                  key={row.id}
+                  role="button"
+                  tabIndex={0}
+                  className="card"
+                  data-status={row.status}
+                  aria-label={`${row.title}，${categoryLabel(row.category)}，打开详情`}
+                  style={{ "--accent-line": accent, "--i": index } as CSSProperties}
+                  onPointerMove={(event) => {
+                    // 让卡片高光跟随指针；只写 CSS 变量，不触发 React 重渲染
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+                    event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
+                  }}
+                  onClick={() => openCard(row)}
+                  onKeyDown={(event) => onCardKeyDown(event, row)}
+                >
+                  {quickActions(row)}
+
+                  <div className="card-head">
+                    <span className="avatar" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
+                      {row.title.slice(0, 1).toUpperCase()}
+                    </span>
+                    <div className="card-id">
+                      <div className="card-title">{row.title}</div>
+                      <div className="card-sub">{row.username ?? row.url ?? "未填写账号"}</div>
                     </div>
-                    <div className="card-sub">{row.username ?? row.url ?? "未填写账号"}</div>
+                  </div>
+
+                  {row.tags.length > 0 ? (
+                    <div className="card-tags">
+                      {row.tags.slice(0, 3).map((tag) => (
+                        <span className="tag" key={tag}>
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="card-foot">
+                    <span className="card-cat">
+                      <span className="chip-dot" style={{ color: accent }} />
+                      {categoryLabel(row.category)}
+                    </span>
+                    <span className="card-foot-right">
+                      {row.status !== "active" ? statusBadge(row.status) : null}
+                      <span className="card-meta">
+                        {row.fields.length} 字段 · {relativeTime(row.updatedAt)}
+                      </span>
+                    </span>
                   </div>
                 </div>
+              );
+            })}
 
-                {row.tags.length > 0 ? (
-                  <div className="card-tags">
+            {!error && (sortedRows.length > 0 || counts.all === 0) ? (
+              <button
+                className="card card-new"
+                style={{ "--i": sortedRows.length } as CSSProperties}
+                onClick={() => setDialogOpen(true)}
+              >
+                <span className="plus">
+                  <Icon name="plus" size={17} />
+                </span>
+                <span className="card-new-title">新建账号</span>
+                <span className="card-new-sub">选分类，字段模板自动补齐</span>
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="table-list" role="table" aria-label="账号列表">
+            <div className="table-head" role="row">
+              <span>账号</span>
+              <span>分类</span>
+              <span>标签</span>
+              <span>状态</span>
+              <span>字段</span>
+              <span>更新</span>
+              <span aria-hidden="true" />
+            </div>
+
+            {loading && rows.length === 0
+              ? Array.from({ length: 6 }).map((_, index) => <div className="skeleton skeleton-row" key={index} />)
+              : null}
+
+            {!loading && sortedRows.length === 0 && !error ? (
+              counts.all === 0 ? (
+                <div className="empty">
+                  <strong>这里还是空的</strong>
+                  <span>从「新建账号」开始，先放一个 OpenAI 的 API Key 试试。</span>
+                </div>
+              ) : (
+                <div className="empty">
+                  <strong>没有匹配的账号</strong>
+                  <span>换个关键词，或者清除当前的筛选条件。</span>
+                  <button className="btn btn-sm" onClick={clearFilters}>
+                    清除筛选
+                  </button>
+                </div>
+              )
+            ) : null}
+
+            {sortedRows.map((row, index) => {
+              const accent = categoryAccent(row.category);
+              return (
+                <div
+                  key={row.id}
+                  role="row"
+                  tabIndex={0}
+                  className="trow"
+                  aria-label={`${row.title}，${categoryLabel(row.category)}，打开详情`}
+                  style={{ "--accent-line": accent, "--i": index } as CSSProperties}
+                  onClick={() => openCard(row)}
+                  onKeyDown={(event) => onCardKeyDown(event, row)}
+                >
+                  <span className="trow-main">
+                    <span className="avatar avatar-sm" style={{ "--avatar-bg": `${accent}cc` } as CSSProperties}>
+                      {row.title.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="trow-id">
+                      <span className="trow-title">{row.title}</span>
+                      <span className="trow-sub mono">{row.username ?? row.url ?? "未填写账号"}</span>
+                    </span>
+                  </span>
+                  <span className="card-cat trow-cat">
+                    <span className="chip-dot" style={{ color: accent }} />
+                    {categoryLabel(row.category)}
+                  </span>
+                  <span className="trow-tags">
                     {row.tags.slice(0, 3).map((tag) => (
                       <span className="tag" key={tag}>
                         {tag}
                       </span>
                     ))}
-                  </div>
-                ) : null}
-
-                <div className="card-foot">
-                  <span className="card-cat">
-                    <span className="chip-dot" style={{ color: accent }} />
-                    {categoryLabel(row.category)}
+                    {row.tags.length === 0 ? <span className="dim">—</span> : null}
                   </span>
-                  <span className="card-meta">
-                    {row.fields.length} 字段 · {relativeTime(row.updatedAt)}
-                  </span>
+                  <span className="trow-status">{statusBadge(row.status)}</span>
+                  <span className="card-meta trow-fields">{row.fields.length}</span>
+                  <span className="trow-time">{relativeTime(row.updatedAt)}</span>
+                  <span className="trow-acts">{quickActions(row)}</span>
                 </div>
-              </button>
-            );
-          })}
+              );
+            })}
 
-          {!error && (sortedRows.length > 0 || counts.all === 0) ? (
-            <button
-              className="card card-new"
-              style={{ "--i": sortedRows.length } as CSSProperties}
-              onClick={() => setDialogOpen(true)}
-            >
-              <span className="plus">
-                <Icon name="plus" size={17} />
-              </span>
-              <span className="card-new-title">新建账号</span>
-              <span className="card-new-sub">选分类，字段模板自动补齐</span>
-            </button>
-          ) : null}
-        </div>
+            {!error && (sortedRows.length > 0 || counts.all === 0) ? (
+              <button type="button" className="trow trow-new" onClick={() => setDialogOpen(true)}>
+                <Icon name="plus" size={14} />
+                新建账号
+                <span className="dim">选分类，字段模板自动补齐</span>
+              </button>
+            ) : null}
+          </div>
+        )}
 
         <footer className="vault-foot">
           <span>
             <b>AES-256-GCM</b> 字段级加密 · 主密钥经 HKDF 按账号派生，库里只有密文
           </span>
-          <span className="dim">⌘K 或 / 搜索 · 点卡片看详情 · 每次显示明文都会写审计</span>
+          <span className="dim">⌘K 或 / 搜索 · N 新建 · 点卡片看详情 · 每次显示明文都会写审计</span>
         </footer>
       </main>
 
@@ -450,14 +715,17 @@ function ActivityPanel({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div className="overlay" onClick={onClose} />
-      <aside className="drawer">
+      <aside className="drawer" role="dialog" aria-label="最近动态">
         <div className="drawer-head">
           <div style={{ flex: 1 }}>
-            <div className="modal-title">审计记录</div>
+            <div className="modal-title">最近动态</div>
             <div className="muted" style={{ fontSize: 12 }}>
               谁在什么时候看了哪个字段，都在这里
             </div>
           </div>
+          <Link className="btn btn-sm btn-ghost" href="/logs" onClick={onClose}>
+            全部日志
+          </Link>
           <button className="icon-btn" onClick={onClose} title="关闭">
             <Icon name="x" size={15} />
           </button>

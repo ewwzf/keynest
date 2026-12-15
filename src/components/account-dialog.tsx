@@ -1,9 +1,11 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-import { CATEGORIES, FIELD_TEMPLATES, categoryLabel, type CategoryId } from "@/lib/catalog";
+import { ACCOUNT_STATUS, CATEGORIES, FIELD_TEMPLATES, categoryLabel, statusLabel, type AccountStatus, type CategoryId } from "@/lib/catalog";
 import type { AccountDetail } from "@/lib/types";
+
+import { Icon } from "./icons";
 
 type DraftField = { key: string; label: string; value: string; isSecret: boolean };
 
@@ -14,6 +16,54 @@ type Props = {
   onSaved: () => void;
 };
 
+// ---------- 密码生成器（纯浏览器端，用 Web Crypto 取随机数） ----------
+
+type GenFlags = { upper: boolean; lower: boolean; digits: boolean; symbols: boolean };
+
+// 去掉容易看混的字符：I O l o 0 1，以及会被 shell/URL 转义的引号、反斜杠、尖括号
+const CHARSETS: Record<keyof GenFlags, string> = {
+  upper: "ABCDEFGHJKLMNPQRSTUVWXYZ",
+  lower: "abcdefghijkmnpqrstuvwxyz",
+  digits: "23456789",
+  symbols: "!@#$%^&*-_=+?.,:;"
+};
+
+const GEN_FLAG_ORDER: (keyof GenFlags)[] = ["upper", "lower", "digits", "symbols"];
+const GEN_FLAG_LABEL: Record<keyof GenFlags, string> = { upper: "A–Z", lower: "a–z", digits: "0–9", symbols: "!@#" };
+
+const randomIndex = (max: number): number => {
+  // 拒绝采样，避免取模偏差
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buffer = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(buffer);
+    if (buffer[0] < limit) return buffer[0] % max;
+  }
+};
+
+const generatePassword = (length: number, flags: GenFlags): string => {
+  const pools = GEN_FLAG_ORDER.filter((key) => flags[key]).map((key) => CHARSETS[key]);
+  if (pools.length === 0) return "";
+  const all = pools.join("");
+  // 每个勾选的字符集至少先取一位，再补满长度，最后洗牌
+  const chars: string[] = pools.map((pool) => pool[randomIndex(pool.length)]);
+  while (chars.length < length) chars.push(all[randomIndex(all.length)]);
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.slice(0, length).join("");
+};
+
+const passwordStrength = (length: number, flags: GenFlags) => {
+  const poolSize = GEN_FLAG_ORDER.filter((key) => flags[key]).reduce((sum, key) => sum + CHARSETS[key].length, 0);
+  const bits = poolSize > 0 ? length * Math.log2(poolSize) : 0;
+  if (bits < 50) return { label: "弱", tone: "weak", pct: 25, bits };
+  if (bits < 75) return { label: "一般", tone: "fair", pct: 50, bits };
+  if (bits < 100) return { label: "强", tone: "good", pct: 76, bits };
+  return { label: "很强", tone: "strong", pct: 100, bits };
+};
+
 export function AccountDialog({ account, defaultCategory = "ai", onClose, onSaved }: Props) {
   const editing = Boolean(account);
   const initialCategory: CategoryId = CATEGORIES.some((item) => item.id === defaultCategory)
@@ -22,6 +72,7 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
 
   const [title, setTitle] = useState(account?.title ?? "");
   const [category, setCategory] = useState<CategoryId>((account?.category as CategoryId) ?? initialCategory);
+  const [status, setStatus] = useState<AccountStatus>((account?.status as AccountStatus) ?? "active");
   const [username, setUsername] = useState(account?.username ?? "");
   const [url, setUrl] = useState(account?.url ?? "");
   const [notes, setNotes] = useState(account?.notes ?? "");
@@ -45,7 +96,22 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  const [genIndex, setGenIndex] = useState<number | null>(null);
+  const [genLen, setGenLen] = useState(20);
+  const [genFlags, setGenFlags] = useState<GenFlags>({ upper: true, lower: true, digits: true, symbols: true });
+  const [genValue, setGenValue] = useState("");
+  const [genCopied, setGenCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+    },
+    []
+  );
+
   const fieldCount = useMemo(() => fields.filter((field) => field.key.trim()).length, [fields]);
+  const strength = useMemo(() => passwordStrength(genLen, genFlags), [genLen, genFlags]);
 
   const switchCategory = (next: CategoryId) => {
     setCategory(next);
@@ -78,6 +144,53 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
 
   const removeField = (index: number) => {
     setFields((current) => current.filter((_, position) => position !== index));
+    setGenIndex((current) => {
+      if (current === null) return current;
+      if (current === index) return null;
+      return current > index ? current - 1 : current;
+    });
+  };
+
+  const toggleGenerator = (index: number) => {
+    if (genIndex === index) {
+      setGenIndex(null);
+      return;
+    }
+    setGenIndex(index);
+    setGenValue(generatePassword(genLen, genFlags));
+    setGenCopied(false);
+  };
+
+  const changeLength = (length: number) => {
+    setGenLen(length);
+    setGenValue(generatePassword(length, genFlags));
+    setGenCopied(false);
+  };
+
+  const toggleFlag = (key: keyof GenFlags) => {
+    const next = { ...genFlags, [key]: !genFlags[key] };
+    if (!GEN_FLAG_ORDER.some((item) => next[item])) return; // 至少保留一组字符
+    setGenFlags(next);
+    setGenValue(generatePassword(genLen, next));
+    setGenCopied(false);
+  };
+
+  const copyGenerated = async () => {
+    if (!genValue) return;
+    try {
+      await navigator.clipboard.writeText(genValue);
+      setGenCopied(true);
+      if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setGenCopied(false), 1600);
+    } catch {
+      // 剪贴板不可用时用户还可以直接选中结果复制
+    }
+  };
+
+  const useGenerated = () => {
+    if (genIndex === null || !genValue) return;
+    updateField(genIndex, { value: genValue });
+    setGenIndex(null);
   };
 
   const submit = async (event: FormEvent) => {
@@ -117,6 +230,7 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
     const body = {
       title: title.trim(),
       category,
+      status,
       username: username.trim() || null,
       url: url.trim() || null,
       notes: notes.trim() || null,
@@ -153,8 +267,8 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
       <form className="modal-card" onSubmit={submit}>
         <div className="modal-head">
           <div className="modal-title">{editing ? "编辑账号" : "新建账号"}</div>
-          <button type="button" className="icon-btn" onClick={onClose}>
-            ✕
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <Icon name="x" size={15} />
           </button>
         </div>
 
@@ -170,15 +284,24 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
             />
           </div>
 
-          <div>
+          <div className="full">
             <label className="lbl">分类</label>
-            <select className="select" value={category} onChange={(event) => switchCategory(event.target.value as CategoryId)}>
+            <div className="cat-pills" role="radiogroup" aria-label="分类">
               {CATEGORIES.map((item) => (
-                <option key={item.id} value={item.id}>
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={category === item.id}
+                  className="cat-pill"
+                  data-active={category === item.id}
+                  onClick={() => switchCategory(item.id)}
+                >
+                  <span className="chip-dot" style={{ color: item.accent }} />
                   {item.label}
-                </option>
+                </button>
               ))}
-            </select>
+            </div>
           </div>
 
           <div>
@@ -189,6 +312,25 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
               onChange={(event) => setTags(event.target.value)}
               placeholder="主力, 已付费"
             />
+          </div>
+
+          <div>
+            <label className="lbl">状态</label>
+            <div className="pill-group" role="radiogroup" aria-label="状态">
+              {ACCOUNT_STATUS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  role="radio"
+                  aria-checked={status === item}
+                  className="pill-btn status-choice"
+                  data-active={status === item}
+                  onClick={() => setStatus(item)}
+                >
+                  {statusLabel[item]}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div>
@@ -218,46 +360,148 @@ export function AccountDialog({ account, defaultCategory = "ai", onClose, onSave
         </div>
 
         {fields.map((field, index) => (
-          <div className="field-row" key={`${field.key}-${index}`} style={{ alignItems: "flex-start" }}>
-            <div style={{ display: "grid", gap: 6, width: 132, flex: "none" }}>
-              <input
-                className="input mono"
-                style={{ fontSize: 12, padding: "6px 8px" }}
-                value={field.key}
-                onChange={(event) => updateField(index, { key: event.target.value })}
-                placeholder="fieldKey"
-              />
-              <input
-                className="input"
-                style={{ fontSize: 12, padding: "6px 8px" }}
-                value={field.label}
-                onChange={(event) => updateField(index, { label: event.target.value })}
-                placeholder="显示名"
-              />
-            </div>
-
-            <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 6 }}>
-              <textarea
-                className="textarea"
-                style={{ minHeight: 40, fontSize: 12.5, padding: "7px 9px" }}
-                value={field.value}
-                onChange={(event) => updateField(index, { value: event.target.value })}
-                placeholder={editing ? "留空保持原值" : "粘贴密钥或密码"}
-                spellCheck={false}
-              />
-              <label className="lbl" style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+          <div key={`${field.key}-${index}`}>
+            <div className="field-row" style={{ alignItems: "flex-start" }}>
+              <div style={{ display: "grid", gap: 6, width: 132, flex: "none" }}>
                 <input
-                  type="checkbox"
-                  checked={field.isSecret}
-                  onChange={(event) => updateField(index, { isSecret: event.target.checked })}
+                  className="input mono"
+                  style={{ fontSize: 12, padding: "6px 8px" }}
+                  value={field.key}
+                  onChange={(event) => updateField(index, { key: event.target.value })}
+                  placeholder="fieldKey"
+                  aria-label="字段名"
                 />
-                敏感字段（默认掩码）
-              </label>
+                <input
+                  className="input"
+                  style={{ fontSize: 12, padding: "6px 8px" }}
+                  value={field.label}
+                  onChange={(event) => updateField(index, { label: event.target.value })}
+                  placeholder="显示名"
+                  aria-label="显示名"
+                />
+              </div>
+
+              <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 6 }}>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 40, fontSize: 12.5, padding: "7px 9px" }}
+                  value={field.value}
+                  onChange={(event) => updateField(index, { value: event.target.value })}
+                  placeholder={editing ? "留空保持原值" : "粘贴密钥或密码"}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-label="字段值"
+                />
+                <div className="field-flags-row">
+                  <label className="lbl" style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={field.isSecret}
+                      onChange={(event) => updateField(index, { isSecret: event.target.checked })}
+                    />
+                    敏感字段（默认掩码）
+                  </label>
+                  {field.isSecret ? (
+                    <button
+                      type="button"
+                      className="link-btn gen-link"
+                      data-open={genIndex === index}
+                      onClick={() => toggleGenerator(index)}
+                    >
+                      <Icon name="shuffle" size={12} />
+                      {genIndex === index ? "收起生成器" : "生成密码"}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <button type="button" className="icon-btn" onClick={() => removeField(index)} title="移除" aria-label="移除字段">
+                <Icon name="x" size={14} />
+              </button>
             </div>
 
-            <button type="button" className="icon-btn" onClick={() => removeField(index)} title="移除">
-              ✕
-            </button>
+            {genIndex === index ? (
+              <div className="gen-panel">
+                <div className="gen-head">
+                  <span className="gen-title">
+                    <Icon name="shuffle" size={13} />
+                    生成强密码
+                    <span className="dim"> · 仅在本机浏览器生成</span>
+                  </span>
+                  <button type="button" className="icon-btn" onClick={() => setGenIndex(null)} title="关闭生成器" aria-label="关闭生成器">
+                    <Icon name="x" size={13} />
+                  </button>
+                </div>
+
+                <div className="gen-result">
+                  <span className="gen-value mono">{genValue || "—"}</span>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void copyGenerated()}>
+                    <Icon name={genCopied ? "check" : "copy"} size={12} />
+                    {genCopied ? "已复制" : "复制"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      setGenValue(generatePassword(genLen, genFlags));
+                      setGenCopied(false);
+                    }}
+                    title="换一个"
+                    aria-label="重新生成"
+                  >
+                    <Icon name="shuffle" size={12} />
+                  </button>
+                </div>
+
+                <div className="gen-strength" data-tone={strength.tone}>
+                  <div className="gen-bar" aria-hidden="true">
+                    <span style={{ width: `${strength.pct}%` }} />
+                  </div>
+                  <span className="gen-strength-label">
+                    强度 {strength.label} · 约 {Math.round(strength.bits)} bit 熵
+                  </span>
+                </div>
+
+                <div className="gen-row">
+                  <label className="gen-len">
+                    <span className="lbl" style={{ margin: 0 }}>
+                      长度
+                    </span>
+                    <input
+                      type="range"
+                      min={12}
+                      max={64}
+                      value={genLen}
+                      onChange={(event) => changeLength(Number(event.target.value))}
+                      aria-label="密码长度"
+                    />
+                    <span className="gen-len-num mono">{genLen}</span>
+                  </label>
+                </div>
+
+                <div className="gen-flags">
+                  {GEN_FLAG_ORDER.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="pill-btn gen-flag"
+                      data-active={genFlags[key]}
+                      aria-pressed={genFlags[key]}
+                      onClick={() => toggleFlag(key)}
+                    >
+                      {GEN_FLAG_LABEL[key]}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="gen-actions">
+                  <button type="button" className="btn btn-sm btn-primary" onClick={useGenerated} disabled={!genValue}>
+                    使用此密码
+                  </button>
+                  <span className="dim">随机数来自 crypto.getRandomValues，不会上传到服务器。</span>
+                </div>
+              </div>
+            ) : null}
           </div>
         ))}
 

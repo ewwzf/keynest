@@ -20,7 +20,10 @@ export type IconName =
   | "check"
   | "edit"
   | "trash"
-  | "pulse";
+  | "pulse"
+  | "list"
+  | "shuffle"
+  | "external";
 
 const SHAPES: Record<IconName, ReactNode> = {
   grid: (
@@ -118,7 +121,28 @@ const SHAPES: Record<IconName, ReactNode> = {
       <path d="M10 10.8v5.4M14 10.8v5.4" />
     </>
   ),
-  pulse: <path d="M3.5 12h4l2.2-5.5 4.4 11 2.2-5.5h4.2" />
+  pulse: <path d="M3.5 12h4l2.2-5.5 4.4 11 2.2-5.5h4.2" />,
+  list: (
+    <>
+      <path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11" />
+      <path d="M4.6 6.5h.01M4.6 12h.01M4.6 17.5h.01" />
+    </>
+  ),
+  shuffle: (
+    <>
+      <path d="M4 7h3.2c4 0 5.6 10 9.6 10H20" />
+      <path d="M17.4 14.4L20 17l-2.6 2.6" />
+      <path d="M4 17h3.2c1.3 0 2.3-.9 3.1-2.2M13.7 9.2C14.5 7.9 15.5 7 16.8 7H20" />
+      <path d="M17.4 4.4L20 7l-2.6 2.6" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 4.5h5.5V10" />
+      <path d="M19.5 4.5L11 13" />
+      <path d="M18 13.6v4.6A1.8 1.8 0 0 1 16.2 20H5.8A1.8 1.8 0 0 1 4 18.2V7.8A1.8 1.8 0 0 1 5.8 6h4.6" />
+    </>
+  )
 };
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, "name"> & {
