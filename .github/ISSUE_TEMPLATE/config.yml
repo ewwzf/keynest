@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔐 报告安全漏洞（私密）
+    url: https://github.com/ewwzf/keynest/security/advisories/new
+    about: 请勿通过公开 Issue 报告安全问题，请使用 GitHub 私密漏洞报告，详见 SECURITY.md。
+  - name: 📖 阅读文档（部署 / 开发 / API / 架构）
+    url: "https://github.com/ewwzf/keynest#文档地图"
+    about: 部署、反向代理、迁移、备份与接口说明都在文档地图里，提 Issue 前可以先看一眼。

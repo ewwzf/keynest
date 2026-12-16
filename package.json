@@ -19,6 +19,12 @@
     "type": "git",
     "url": "https://github.com/ewwzf/keynest.git"
   },
+  "bugs": {
+    "url": "https://github.com/ewwzf/keynest/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "dependencies": {
     "argon2": "^0.45.3",
