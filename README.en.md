@@ -42,7 +42,7 @@ Keynest is an independent, from-scratch implementation (it does **not** contain 
 - **Import**: Keynest / Chrome / Edge / Bitwarden / LastPass / generic CSV (RFC 4180), 1Password 1PUX (built-in dependency-free ZIP reader), `.knbackup`.
 - **Export & backup**: `.knbackup` (scrypt N=32768, r=8, p=1 → AES-256-GCM, AAD `keynest-backup:v1`), Keynest CSV, Chrome / Edge CSV; scheduled `npm run backup:auto` with retention and `backup.auto` audit events.
 - **Consoles**: `/accounts` vault, `/spaces`, `/residential` (residential proxy credential vault + TCP reachability probe), `/services` (service kill switch), `/security` (security overview), `/servers` (runtime + PostgreSQL overview), `/logs` (audit stream), `/config` (workspace config), `/settings` (TOTP & recovery codes).
-- **UI**: glassmorphism + starry aurora blue/white theme, hand-written CSS (no Tailwind), 75 real brand logos (Simple Icons / SVGL), `⌘K` / `Ctrl+K` command palette, `/` search, `N` new, `Esc` close. Interface copy is in Chinese.
+- **UI**: dark glassmorphism with a starry aurora backdrop, hand-written CSS (no Tailwind), 75 real brand logos (Simple Icons / SVGL), `⌘K` / `Ctrl+K` command palette, `/` search, `N` new, `Esc` close. Interface copy is in Chinese.
 
 ## Screenshots
 
