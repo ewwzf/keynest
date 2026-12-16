@@ -13,7 +13,12 @@
     "key:rotate": "tsx scripts/rotate-master-key.ts",
     "backup:auto": "tsx scripts/auto-backup.ts"
   },
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/ewwzf/keynest#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ewwzf/keynest.git"
+  },
   "type": "module",
   "dependencies": {
     "argon2": "^0.45.3",
