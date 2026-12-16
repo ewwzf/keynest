@@ -351,6 +351,14 @@ export function AppShell({
             <Icon name="lock" size={12} />
             AES-256-GCM 字段级加密
           </div>
+          <a
+            className="side-source"
+            href="https://github.com/ewwzf/keynest"
+            target="_blank"
+            rel="noreferrer"
+          >
+            源码 · AGPL-3.0
+          </a>
         </div>
       </aside>
 

@@ -252,7 +252,12 @@ const LoginForm = () => {
           </>
         )}
 
-        <div className="auth-foot">个人自用实例 · 不做公开注册</div>
+        <div className="auth-foot">
+          个人自用实例 · 不做公开注册 ·{" "}
+          <a href="https://github.com/ewwzf/keynest" target="_blank" rel="noreferrer">
+            源码 · AGPL-3.0
+          </a>
+        </div>
       </div>
     </div>
   );
